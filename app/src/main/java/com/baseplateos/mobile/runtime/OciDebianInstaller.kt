@@ -1,0 +1,476 @@
+package com.baseplateos.mobile.runtime
+
+import android.os.StatFs
+import android.system.Os
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.zip.GZIPInputStream
+import kotlin.coroutines.coroutineContext
+
+/**
+ * Installs the official Debian stable-slim ARM64 OCI image into an app-private
+ * rootfs. Layers are digest-checked and extracted into a staging directory;
+ * the existing installation is replaced only after the new rootfs validates.
+ *
+ * This installs a filesystem only. It does not install or emulate a Linux
+ * kernel, and it cannot start a shell until a compatible native PRoot runtime
+ * has been packaged and validated separately.
+ */
+class OciDebianInstaller(
+    private val runtimeRoot: File,
+    private val onProgress: (Progress) -> Unit = {}
+) {
+    data class Progress(
+        val phase: String,
+        val percent: Int,
+        val detail: String
+    )
+
+    data class Result(
+        val image: String,
+        val manifestDigest: String,
+        val installedBytes: Long
+    )
+
+    private data class Descriptor(
+        val digest: String,
+        val size: Long,
+        val mediaType: String
+    )
+
+    private data class Layer(val descriptor: Descriptor)
+
+    private val rootfs = File(runtimeRoot, "rootfs")
+    private val staging = File(runtimeRoot, "rootfs.installing")
+    private val previous = File(runtimeRoot, "rootfs.previous")
+    private val downloads = File(runtimeRoot, "downloads")
+    private val repository = "library/debian"
+    private val reference = "stable-slim"
+    private val registry = "https://registry-1.docker.io"
+    private val userAgent = "BaseplateOS/0.1 (Android; ARM64)"
+
+    suspend fun install(): Result = withContext(Dispatchers.IO) {
+        ensureDirectories()
+        checkStorageSpace()
+
+        val token = fetchRegistryToken()
+        emit("Preparing", 2, "Resolving Debian stable-slim for ARM64")
+        val indexResponse = registryJson(
+            "/v2/$repository/manifests/$reference",
+            token,
+            INDEX_ACCEPT
+        )
+        val index = JSONObject(indexResponse.body)
+        val imageManifestDigest: String
+        val imageManifest: JSONObject
+
+        if (index.has("manifests")) {
+            val selected = selectArm64Manifest(index.getJSONArray("manifests"))
+            imageManifestDigest = selected.getString("digest")
+            imageManifest = JSONObject(
+                registryJson(
+                    "/v2/$repository/manifests/$imageManifestDigest",
+                    token,
+                    MANIFEST_ACCEPT
+                ).body
+            )
+        } else {
+            imageManifest = index
+            imageManifestDigest = indexResponse.digest
+        }
+
+        val configDescriptor = descriptor(imageManifest.getJSONObject("config"))
+        val config = JSONObject(
+            registryJson("/v2/$repository/blobs/${configDescriptor.digest}", token, CONFIG_ACCEPT).body
+        )
+        val platform = config.optJSONObject("architecture")
+        val architecture = config.optString("architecture", "")
+        val operatingSystem = config.optString("os", "")
+        require(operatingSystem == "linux" && architecture == "arm64") {
+            "Debian image platform mismatch: expected linux/arm64, got $operatingSystem/$architecture"
+        }
+
+        val layerDescriptors = imageManifest.getJSONArray("layers")
+        require(layerDescriptors.length() in 1..32) { "Unexpected Debian image layer count" }
+        val layers = (0 until layerDescriptors.length()).map { index ->
+            Layer(descriptor(layerDescriptors.getJSONObject(index)))
+        }
+        val compressedBytes = layers.sumOf { it.descriptor.size }
+        checkStorageSpace(compressedBytes)
+
+        deleteTree(staging)
+        check(staging.mkdirs()) { "Could not create the temporary Debian rootfs" }
+
+        try {
+            layers.forEachIndexed { index, layer ->
+                coroutineContext.ensureActive()
+                val descriptor = layer.descriptor
+                val number = index + 1
+                emit("Downloading", 5 + (index * 70 / layers.size), "Downloading Debian layer $number of ${layers.size}")
+                val archive = File(downloads, descriptor.digest.removePrefix("sha256:") + ".layer")
+                downloadBlob(descriptor, token, archive)
+                emit("Extracting", 8 + (index * 70 / layers.size), "Applying Debian layer $number of ${layers.size}")
+                extractLayer(archive, descriptor.mediaType, staging)
+                archive.delete()
+            }
+
+            coroutineContext.ensureActive()
+            validateRootfs(staging)
+            emit("Finalizing", 94, "Validating Debian filesystem")
+
+            val version = File(staging, "etc/debian_version").readText().trim()
+            File(staging, ".baseplate-image.json").writeText(
+                JSONObject()
+                    .put("image", "docker.io/$repository:$reference")
+                    .put("manifestDigest", imageManifestDigest)
+                    .put("architecture", "arm64")
+                    .put("os", "linux")
+                    .put("debianVersion", version)
+                    .put("installedAtEpochMs", System.currentTimeMillis())
+                    .toString(2)
+            )
+
+            replaceRootfsTransactionally()
+            val installedBytes = directorySize(rootfs)
+            emit("Complete", 100, "Debian $version is installed")
+            Result("docker.io/$repository:$reference", imageManifestDigest, installedBytes)
+        } catch (error: Throwable) {
+            deleteTree(staging)
+            throw error
+        }
+    }
+
+    private fun ensureDirectories() {
+        listOf(runtimeRoot, downloads).forEach {
+            if (!it.exists() && !it.mkdirs()) {
+                throw IllegalStateException("Could not prepare BaseplateOS storage")
+            }
+        }
+    }
+
+    private fun checkStorageSpace(compressedBytes: Long = 0L) {
+        val available = StatFs(runtimeRoot.absolutePath).availableBytes
+        val estimate = maxOf(300L * MIB, compressedBytes * 3L)
+        require(available >= estimate) {
+            "Not enough free storage. BaseplateOS needs about ${estimate / MIB} MB free; ${available / MIB} MB is available."
+        }
+    }
+
+    private fun fetchRegistryToken(): String {
+        val url = URL("https://auth.docker.io/token?service=registry.docker.io&scope=repository:$repository:pull")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream.bufferedReader().use { it.readText() }
+            require(code in 200..299) { "Docker registry authentication failed (HTTP $code)" }
+            return JSONObject(body).optString("token").ifBlank {
+                JSONObject(body).optString("access_token")
+            }.also { require(it.isNotBlank()) { "Registry did not provide a pull token" } }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private data class RegistryResponse(val body: String, val digest: String)
+
+    private fun registryJson(path: String, token: String, accept: String): RegistryResponse {
+        val connection = (URL(registry + path).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            requestMethod = "GET"
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Accept", accept)
+        }
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream.bufferedReader().use { it.readText() }
+            require(code in 200..299) { "Debian registry request failed (HTTP $code)" }
+            val digest = connection.getHeaderField("Docker-Content-Digest").orEmpty()
+            return RegistryResponse(body, digest)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun selectArm64Manifest(manifests: JSONArray): JSONObject {
+        for (index in 0 until manifests.length()) {
+            val candidate = manifests.getJSONObject(index)
+            val platform = candidate.optJSONObject("platform") ?: continue
+            if (platform.optString("os") == "linux" &&
+                platform.optString("architecture") == "arm64"
+            ) {
+                return candidate
+            }
+        }
+        throw IllegalStateException("The selected Debian image has no linux/arm64 manifest")
+    }
+
+    private fun descriptor(json: JSONObject): Descriptor {
+        val digest = json.getString("digest")
+        require(digest.matches(Regex("sha256:[a-fA-F0-9]{64}"))) {
+            "Unsupported or invalid OCI digest"
+        }
+        val size = json.getLong("size")
+        require(size in 1..MAX_LAYER_BYTES) { "OCI layer size is outside the supported limit" }
+        return Descriptor(digest.lowercase(Locale.ROOT), size, json.getString("mediaType"))
+    }
+
+    private suspend fun downloadBlob(descriptor: Descriptor, token: String, target: File) {
+        val url = URL("$registry/v2/$repository/blobs/${descriptor.digest}")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 45_000
+            requestMethod = "GET"
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("User-Agent", userAgent)
+        }
+        try {
+            val code = connection.responseCode
+            require(code in 200..299) { "Debian layer download failed (HTTP $code)" }
+            val digest = MessageDigest.getInstance("SHA-256")
+            var received = 0L
+            connection.inputStream.use { input ->
+                FileOutputStream(target).use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        received += count
+                        require(received <= descriptor.size) { "Layer exceeded its declared size" }
+                        digest.update(buffer, 0, count)
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            require(received == descriptor.size) { "Layer download was incomplete" }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            require("sha256:$actual" == descriptor.digest) { "Debian layer checksum mismatch" }
+        } catch (error: Throwable) {
+            target.delete()
+            throw error
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private suspend fun extractLayer(archive: File, mediaType: String, destination: File) {
+        val input: InputStream = BufferedInputStream(FileInputStream(archive))
+        val tarInput = when {
+            mediaType.contains("gzip") || mediaType.endsWith("+gzip") -> {
+                TarArchiveInputStream(GZIPInputStream(input))
+            }
+            mediaType.contains(".tar") -> TarArchiveInputStream(input)
+            else -> {
+                input.close()
+                throw IllegalStateException("Unsupported Debian layer compression: $mediaType")
+            }
+        }
+
+        val directoryModes = mutableMapOf<File, Int>()
+        tarInput.use { tar ->
+            while (true) {
+                coroutineContext.ensureActive()
+                val entry = tar.nextTarEntry ?: break
+                val name = entry.name.removePrefix("./").trimStart('/')
+                if (name.isBlank()) continue
+
+                val relative = Paths.get(name).normalize()
+                require(!relative.isAbsolute && !relative.startsWith("..")) {
+                    "Rejected unsafe path in Debian archive"
+                }
+
+                val baseName = relative.fileName?.toString().orEmpty()
+                val parentPath = relative.parent ?: Paths.get("")
+                val parent = safePath(destination, parentPath.toString())
+                val output = safePath(destination, relative.toString())
+
+                if (baseName == ".wh..wh..opq") {
+                    clearDirectory(parent)
+                    continue
+                }
+                if (baseName.startsWith(".wh.")) {
+                    val victimName = baseName.removePrefix(".wh.")
+                    if (victimName.isNotBlank()) {
+                        deleteTree(safePath(destination, parentPath.resolve(victimName).toString()))
+                    }
+                    continue
+                }
+
+                when {
+                    entry.isDirectory -> {
+                        if (output.exists() && !output.isDirectory) deleteTree(output)
+                        if (!output.exists() && !output.mkdirs()) {
+                            throw IllegalStateException("Could not create rootfs directory")
+                        }
+                        directoryModes[output] = entry.mode and 0x1FF
+                    }
+                    entry.isSymbolicLink -> {
+                        ensureParent(output)
+                        deleteTree(output)
+                        val link = safeLinkTarget(destination, output, entry.linkName)
+                        Files.createSymbolicLink(output.toPath(), link)
+                    }
+                    entry.isLink -> {
+                        ensureParent(output)
+                        deleteTree(output)
+                        val linkPath = Paths.get(entry.linkName.removePrefix("./").trimStart('/')).normalize()
+                        require(!linkPath.isAbsolute && !linkPath.startsWith("..")) {
+                            "Rejected unsafe hard link in Debian archive"
+                        }
+                        val source = safePath(destination, linkPath.toString())
+                        require(source.exists()) { "Debian archive contains a missing hard link target" }
+                        Files.createLink(output.toPath(), source.toPath())
+                    }
+                    entry.isFile -> {
+                        ensureParent(output)
+                        deleteTree(output)
+                        FileOutputStream(output).use { out -> tar.copyTo(out) }
+                        applyMode(output, entry.mode and 0x1FF)
+                    }
+                    else -> {
+                        // Device nodes, sockets and FIFOs are not needed for a
+                        // rootless userspace; never create host-side special files.
+                        continue
+                    }
+                }
+            }
+        }
+
+        directoryModes.entries.sortedByDescending { it.key.toPath().nameCount }.forEach { (dir, mode) ->
+            applyMode(dir, mode)
+        }
+    }
+
+    private fun safePath(root: File, relative: String): File {
+        val rootPath = root.toPath().toRealPath()
+        val normalized = Paths.get(relative.ifBlank { "." }).normalize()
+        require(!normalized.isAbsolute && !normalized.startsWith("..")) { "Unsafe rootfs path" }
+        val target = rootPath.resolve(normalized).normalize()
+        require(target.startsWith(rootPath)) { "Rootfs path escaped its destination" }
+
+        var cursor: Path? = target.parent
+        while (cursor != null && cursor.startsWith(rootPath)) {
+            if (Files.exists(cursor)) {
+                val real = cursor.toRealPath()
+                require(real.startsWith(rootPath)) { "Rootfs symlink escaped its destination" }
+            }
+            cursor = cursor.parent
+        }
+        return target.toFile()
+    }
+
+    private fun safeLinkTarget(root: File, link: File, rawTarget: String): Path {
+        require(rawTarget.isNotBlank()) { "Empty symlink target in Debian archive" }
+        val rootPath = root.toPath().toRealPath()
+        val desired = if (rawTarget.startsWith("/")) {
+            rootPath.resolve(rawTarget.removePrefix("/")).normalize()
+        } else {
+            link.parentFile.toPath().resolve(rawTarget).normalize()
+        }
+        require(desired.startsWith(rootPath)) { "Symlink escaped Debian rootfs" }
+        val relative = link.parentFile.toPath().relativize(desired)
+        return relative
+    }
+
+    private fun ensureParent(file: File) {
+        val parent = file.parentFile ?: throw IllegalStateException("Invalid rootfs file path")
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw IllegalStateException("Could not create rootfs parent directory")
+        }
+    }
+
+    private fun applyMode(file: File, mode: Int) {
+        try {
+            Os.chmod(file.absolutePath, mode)
+        } catch (_: Exception) {
+            // Android filesystems may ignore some Unix mode bits. PRoot can
+            // still operate with the app's effective permissions.
+        }
+    }
+
+    private fun clearDirectory(directory: File) {
+        if (!directory.exists()) return
+        directory.listFiles()?.forEach(::deleteTree)
+    }
+
+    private fun validateRootfs(directory: File) {
+        require(File(directory, "etc/debian_version").isFile) {
+            "Downloaded image is not a valid Debian root filesystem"
+        }
+        require(File(directory, "bin").exists() || File(directory, "usr/bin").isDirectory) {
+            "Debian root filesystem is missing its executable directories"
+        }
+    }
+
+    private fun replaceRootfsTransactionally() {
+        deleteTree(previous)
+        if (rootfs.exists() && !rootfs.renameTo(previous)) {
+            throw IllegalStateException("Could not preserve the current Debian installation")
+        }
+        if (!staging.renameTo(rootfs)) {
+            if (previous.exists()) previous.renameTo(rootfs)
+            throw IllegalStateException("Could not activate the new Debian installation")
+        }
+        deleteTree(previous)
+    }
+
+    private fun deleteTree(file: File) {
+        if (!file.exists() && !Files.isSymbolicLink(file.toPath())) return
+        if (Files.isSymbolicLink(file.toPath()) || !file.isDirectory) {
+            Files.deleteIfExists(file.toPath())
+            return
+        }
+        file.listFiles()?.forEach(::deleteTree)
+        Files.deleteIfExists(file.toPath())
+    }
+
+    private fun directorySize(directory: File): Long {
+        if (!directory.exists()) return 0L
+        var total = 0L
+        directory.walkTopDown().forEach { file ->
+            if (file.isFile && !Files.isSymbolicLink(file.toPath())) total += file.length()
+        }
+        return total
+    }
+
+    private fun emit(phase: String, percent: Int, detail: String) {
+        onProgress(Progress(phase, percent.coerceIn(0, 100), detail))
+    }
+
+    private companion object {
+        const val MIB = 1024L * 1024L
+        const val MAX_LAYER_BYTES = 2L * 1024L * 1024L * 1024L
+        const val INDEX_ACCEPT =
+            "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
+        const val MANIFEST_ACCEPT =
+            "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+        const val CONFIG_ACCEPT =
+            "application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json"
+    }
+}
