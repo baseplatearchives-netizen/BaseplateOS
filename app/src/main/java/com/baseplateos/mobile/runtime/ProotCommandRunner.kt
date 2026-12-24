@@ -46,6 +46,7 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
             "LOGNAME=root",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "LANG=C.UTF-8",
+            "DEBIAN_FRONTEND=noninteractive",
             "TERM=xterm-256color",
             "/bin/sh", "-lc", command
         )
@@ -102,6 +103,7 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
     companion object {
         const val DEFAULT_TIMEOUT_MS = 30_000L
         private const val MAX_COMMAND_LENGTH = 4_096
+        private const val MAX_TIMEOUT_MS = 300_000L
         private const val MAX_OUTPUT_BYTES = 128 * 1024
     }
 }
