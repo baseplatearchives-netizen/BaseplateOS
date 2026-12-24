@@ -83,6 +83,7 @@ class OciDebianInstaller(
         if (index.has("manifests")) {
             val selected = selectArm64Manifest(index.getJSONArray("manifests"))
             imageManifestDigest = selected.getString("digest")
+            require(imageManifestDigest.matches(Regex("sha256:[a-fA-F0-9]{64}"))) { "Invalid Debian manifest digest" }
             imageManifest = JSONObject(
                 registryJson(
                     "/v2/$repository/manifests/$imageManifestDigest",
@@ -99,7 +100,6 @@ class OciDebianInstaller(
         val config = JSONObject(
             registryJson("/v2/$repository/blobs/${configDescriptor.digest}", token, CONFIG_ACCEPT).body
         )
-        val platform = config.optJSONObject("architecture")
         val architecture = config.optString("architecture", "")
         val operatingSystem = config.optString("os", "")
         require(operatingSystem == "linux" && architecture == "arm64") {
@@ -292,7 +292,6 @@ class OciDebianInstaller(
             }
         }
 
-        val directoryModes = mutableMapOf<File, Int>()
         tarInput.use { tar ->
             while (true) {
                 coroutineContext.ensureActive()
@@ -328,7 +327,6 @@ class OciDebianInstaller(
                         if (!output.exists() && !output.mkdirs()) {
                             throw IllegalStateException("Could not create rootfs directory")
                         }
-                        directoryModes[output] = entry.mode and 0x1FF
                     }
                     entry.isSymbolicLink -> {
                         ensureParent(output)
@@ -362,9 +360,6 @@ class OciDebianInstaller(
             }
         }
 
-        directoryModes.entries.sortedByDescending { it.key.toPath().nameCount }.forEach { (dir, mode) ->
-            applyMode(dir, mode)
-        }
     }
 
     private fun safePath(root: File, relative: String): File {
