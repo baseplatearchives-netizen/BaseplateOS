@@ -45,6 +45,7 @@ data class LauncherState(
 
 class BaseplateViewModel(application: Application) : AndroidViewModel(application) {
     private val runtimeManager = RuntimeManager(application)
+    private val commandRunner = ProotCommandRunner(runtimeManager)
     private val _state = MutableStateFlow(LauncherState())
     val state: StateFlow<LauncherState> = _state.asStateFlow()
 
@@ -69,7 +70,9 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun prepareWorkspace() {
-        if (_state.value.isPreparing || _state.value.isInstalling) return
+        if (_state.value.isPreparing || _state.value.isInstalling ||
+            _state.value.packageBusy || _state.value.terminalBusy || commandRunner.hasActiveProcess()
+        ) return
         viewModelScope.launch {
             _state.update { it.copy(isPreparing = true, error = null, notice = null) }
             try {
@@ -92,7 +95,9 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun installDebian() {
-        if (_state.value.isInstalling || _state.value.isPreparing) return
+        if (_state.value.isInstalling || _state.value.isPreparing ||
+            _state.value.packageBusy || _state.value.terminalBusy || commandRunner.hasActiveProcess()
+        ) return
         viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -165,12 +170,14 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         label: String,
         operation: (DebianPackageManager) -> ProotCommandRunner.Result
     ) {
-        if (_state.value.packageBusy || _state.value.terminalBusy) return
+        if (_state.value.packageBusy || _state.value.terminalBusy ||
+            _state.value.isInstalling || _state.value.isPreparing || commandRunner.hasActiveProcess()
+        ) return
         viewModelScope.launch {
             _state.update { it.copy(packageBusy = true, packageOutput = label + "...", error = null) }
             try {
                 val result = withContext(Dispatchers.IO) {
-                    operation(DebianPackageManager(ProotCommandRunner(runtimeManager)))
+                    operation(DebianPackageManager(commandRunner))
                 }
                 val parsed = result.output.lineSequence().mapNotNull { line ->
                     val separator = line.indexOf(" - ")
@@ -181,9 +188,12 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 }.distinctBy { it.name }.take(80).toList()
                 _state.update {
                     it.copy(
-                        packageItems = if (label.startsWith("Searching")) parsed else it.packageItems,
-                        packageOutput = result.output + "\nExit code: " + result.exitCode +
-                            (if (result.timedOut) "\nOperation timed out." else "")
+                        packageItems = if (label.startsWith("Searching") && !result.cancelled) parsed else it.packageItems,
+                        packageOutput = when {
+                            result.cancelled -> label + "\nOperation cancelled by user."
+                            result.timedOut -> result.output + "\nOperation timed out."
+                            else -> result.output + "\nExit code: " + result.exitCode
+                        }
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -204,14 +214,18 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             _state.update { it.copy(terminalBusy = true, error = null, terminalExitCode = null) }
             try {
                 val result = withContext(Dispatchers.IO) {
-                    ProotCommandRunner(runtimeManager).execute(command)
+                    commandRunner.execute(command)
                 }
-                val suffix = if (result.timedOut) "\n[Command timed out]" else "\n[Exit code: " + result.exitCode + "]"
+                val suffix = when {
+                    result.cancelled -> "\n[Command cancelled]"
+                    result.timedOut -> "\n[Command timed out]"
+                    else -> "\n[Exit code: " + result.exitCode + "]"
+                }
                 _state.update {
                     val combined = it.terminalOutput + "\n$ " + command + "\n" + result.output + suffix
                     it.copy(
                         terminalOutput = combined.takeLast(64 * 1024),
-                        terminalExitCode = result.exitCode
+                        terminalExitCode = if (result.cancelled) null else result.exitCode
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -225,6 +239,24 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 _state.update { it.copy(terminalBusy = false) }
             }
         }
+    }
+
+    fun cancelLinuxOperation() {
+        val accepted = commandRunner.cancelActive()
+        _state.update {
+            it.copy(
+                notice = if (accepted) {
+                    "Cancellation requested for the active Linux process."
+                } else {
+                    "There is no active Linux process to stop."
+                }
+            )
+        }
+    }
+
+    override fun onCleared() {
+        commandRunner.cancelActive()
+        super.onCleared()
     }
 
     fun clearTerminal() {
