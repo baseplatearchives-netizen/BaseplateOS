@@ -54,7 +54,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refresh() {
         viewModelScope.launch {
-            val status = withContext(Dispatchers.IO) { runtimeManager.status() }
+            val status = withContext(Dispatchers.IO) { runtimeManager.prepareWorkspace() }
             val memory = readMemory()
             _state.update {
                 it.copy(
