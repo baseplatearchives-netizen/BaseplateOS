@@ -65,7 +65,7 @@ The pinned ARM64 runtime packages are declared in `scripts/proot/runtime.lock.js
 - Prepares the runtime under `app/src/main/jniLibs/arm64-v8a/` for Android native-library extraction.
 - Writes a provenance manifest into the build directory.
 
-Generated native binaries are intentionally not committed to Git. Package hashes taken from the same HTTPS package index detect transfer corruption and mismatch, but independent verification of signed repository metadata remains a hardening task before public distribution.
+Generated native binaries are intentionally not committed to Git. Repository metadata is authenticated through the pinned Termux public keyring and the signed `InRelease` document; the authenticated `Release` payload supplies the package-index digest, and the authenticated package index supplies each package digest. The pinned keyring still needs review and rotation when Termux changes its signing keys.
 
 ## Process lifecycle and concurrency
 
