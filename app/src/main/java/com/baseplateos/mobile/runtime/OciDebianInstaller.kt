@@ -93,7 +93,12 @@ class OciDebianInstaller(
             )
         } else {
             imageManifest = index
-            imageManifestDigest = indexResponse.digest
+            imageManifestDigest = indexResponse.digest.ifBlank {
+                sha256(indexResponse.body.toByteArray(Charsets.UTF_8))
+            }
+            require(imageManifestDigest.matches(Regex("sha256:[a-fA-F0-9]{64}"))) {
+                "The Debian registry did not return a valid manifest digest"
+            }
         }
 
         val configDescriptor = descriptor(imageManifest.getJSONObject("config"))
