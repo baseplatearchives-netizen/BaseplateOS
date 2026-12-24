@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -39,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -149,14 +153,7 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
                 "Apps" -> AppsScreen { screen = it }
                 "System" -> SystemScreen(state)
                 "Files" -> FilesScreen(state)
-                "Terminal" -> StatusScreen(
-                    title = "Terminal",
-                    subtitle = "A real Linux shell will be enabled when the native PRoot runtime is integrated.",
-                    status = if (state.runtime?.prootAvailable == true && state.runtime?.debianInstalled == true)
-                        "Runtime detected; interactive terminal integration is pending validation."
-                    else "Unavailable: Debian and the compatible PRoot executable are both required.",
-                    icon = Icons.Rounded.Terminal
-                )
+                "Terminal" -> TerminalScreen(state, model)
                 "App Center" -> StatusScreen(
                     title = "App Center",
                     subtitle = "The package browser will connect to Debian APT after the Linux command runtime is ready.",
@@ -414,6 +411,81 @@ private fun FilesScreen(state: LauncherState) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
+    var command by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text("Terminal", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                Text("Debian command console", color = Muted, fontSize = 11.sp)
+            }
+            TextButton(onClick = { model.clearTerminal() }) { Text("Clear", color = Accent) }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (state.runtime?.debianInstalled != true || state.runtime?.prootAvailable != true) {
+            InfoCard(
+                "RUNTIME NOT READY",
+                "Debian is a filesystem, not an executable shell by itself. The ARM64 PRoot binary still has to be integrated and validated before commands can run."
+            )
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF090C12))
+        ) {
+            Text(
+                state.terminalOutput,
+                color = Color(0xFFD6E2F2),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = command,
+                onValueChange = { command = it.take(4096) },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                label = { Text("Linux command") },
+                enabled = !state.terminalBusy
+            )
+            Spacer(Modifier.size(8.dp))
+            Button(
+                onClick = {
+                    model.executeTerminalCommand(command)
+                    command = ""
+                },
+                enabled = command.isNotBlank() && !state.terminalBusy,
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
+            ) {
+                if (state.terminalBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Ink, strokeWidth = 2.dp)
+                } else {
+                    Text("Run")
+                }
+            }
+        }
+        Text(
+            "Commands run only inside the Debian userspace through PRoot. This console is not a full PTY yet.",
+            color = Muted,
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+            modifier = Modifier.padding(top = 6.dp)
+        )
     }
 }
 
