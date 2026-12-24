@@ -12,8 +12,16 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
         val output: String,
         val exitCode: Int,
         val timedOut: Boolean,
-        val truncated: Boolean
+        val truncated: Boolean,
+        val cancelled: Boolean
     )
+
+    private val sessions = ProcessSessionController()
+
+    fun hasActiveProcess(): Boolean = sessions.isBusy()
+
+    /** Requests termination of the currently tracked PRoot process. */
+    fun cancelActive(): Boolean = sessions.cancelActive()
 
     fun execute(command: String, timeoutMs: Long = DEFAULT_TIMEOUT_MS): Result {
         require(command.isNotBlank()) { "Enter a command first." }
@@ -57,8 +65,7 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
             .directory(runtime.runtimeDirectory)
             .redirectErrorStream(true)
 
-        // Keep host Android paths available to the Bionic-linked PRoot binary,
-        // but do not leak the Android app's full inherited environment into it.
+        // Keep only the Android host variables needed by Bionic PRoot.
         val environment = processBuilder.environment()
         environment.clear()
         environment["ANDROID_ROOT"] = "/system"
@@ -72,50 +79,66 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
         environment["PROOT_LOADER"] = loader.absolutePath
         environment["PROOT_TMP_DIR"] = runtime.tempDirectory.absolutePath
 
-        val process = processBuilder.start()
-        process.outputStream.close()
-
+        val lease = sessions.acquire()
+        var process: Process? = null
+        var reader: Thread? = null
         val output = ByteArrayOutputStream()
         val truncated = booleanArrayOf(false)
-        val reader = Thread {
-            process.inputStream.use { input ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    synchronized(output) {
-                        val remaining = MAX_OUTPUT_BYTES - output.size()
-                        if (remaining > 0) {
-                            output.write(buffer, 0, minOf(count, remaining))
+
+        try {
+            process = processBuilder.start()
+            sessions.attach(lease, process)
+            process.outputStream.close()
+
+            val runningProcess = process
+            reader = Thread {
+                runningProcess.inputStream.use { input ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        synchronized(output) {
+                            val remaining = MAX_OUTPUT_BYTES - output.size()
+                            if (remaining > 0) output.write(buffer, 0, minOf(count, remaining))
+                            if (count > remaining) truncated[0] = true
                         }
-                        if (count > remaining) truncated[0] = true
                     }
                 }
+            }.apply {
+                name = "BaseplateOS-CommandOutput"
+                isDaemon = true
+                start()
             }
-        }.apply {
-            name = "BaseplateOS-CommandOutput"
-            isDaemon = true
-            start()
-        }
 
-        val finished = try {
-            process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                process.waitFor(PROCESS_CLEANUP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            }
+            reader.join(OUTPUT_DRAIN_TIMEOUT_MS)
+
+            val wasCancelled = lease.cancelled
+            val text = synchronized(output) { output.toString(Charsets.UTF_8.name()) }
+            return Result(
+                output = text + if (truncated[0]) "\n[Output truncated by BaseplateOS]" else "",
+                exitCode = if (finished && !wasCancelled) process.exitValue() else -1,
+                timedOut = !finished && !wasCancelled,
+                truncated = truncated[0],
+                cancelled = wasCancelled
+            )
         } catch (interrupted: InterruptedException) {
-            process.destroyForcibly()
+            process?.let { runCatching { it.destroyForcibly() } }
             Thread.currentThread().interrupt()
             throw IllegalStateException("Command execution was interrupted.", interrupted)
+        } finally {
+            process?.let {
+                if (it.isAlive) runCatching { it.destroyForcibly() }
+            }
+            if (reader?.isAlive == true) {
+                runCatching { reader.join(OUTPUT_DRAIN_TIMEOUT_MS) }
+            }
+            sessions.release(lease)
         }
-
-        if (!finished) process.destroyForcibly()
-        reader.join(2_000L)
-
-        val text = synchronized(output) { output.toString(Charsets.UTF_8.name()) }
-        return Result(
-            output = text + if (truncated[0]) "\n[Output truncated by BaseplateOS]" else "",
-            exitCode = if (finished) process.exitValue() else -1,
-            timedOut = !finished,
-            truncated = truncated[0]
-        )
     }
 
     companion object {
@@ -123,5 +146,7 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
         private const val MAX_COMMAND_LENGTH = 4_096
         private const val MAX_TIMEOUT_MS = 300_000L
         private const val MAX_OUTPUT_BYTES = 128 * 1024
+        private const val OUTPUT_DRAIN_TIMEOUT_MS = 2_000L
+        private const val PROCESS_CLEANUP_TIMEOUT_MS = 2_000L
     }
 }
