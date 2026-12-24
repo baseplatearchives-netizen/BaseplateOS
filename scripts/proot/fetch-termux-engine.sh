@@ -147,23 +147,15 @@ for native_file in "$JNI_DIR"/libproot.so "$JNI_DIR"/libproot-loader.so \
     }
 done
 
-copy_copyright() {
-    local package="$1"
-    local destination="$2"
-    local source
-    source="$(find "$WORK_DIR/unpacked-$package" -type f \
-        \( -path "*/share/doc/$package/copyright" -o -path "*/share/doc/$package/LICENSE" \) \
-        -print -quit)"
-    if [[ -n "$source" ]]; then
-        install -m 0644 "$source" "$LICENSE_DIR/$destination"
-    else
-        echo "No package copyright notice found for $package." >&2
+for license_file in \
+    PROOT-COPYING-GPL-2.0.txt \
+    LIBTALLOC-GPL-3.0.txt \
+    LIBANDROID-SHMEM-BSD-3-Clause.txt; do
+    [[ -s "$LICENSE_DIR/$license_file" ]] || {
+        echo "Required third-party license file is missing: $license_file" >&2
         exit 1
-    fi
-}
-copy_copyright proot PROOT-COPYRIGHT
-copy_copyright libtalloc LIBTALLOC-COPYRIGHT
-copy_copyright libandroid-shmem LIBANDROID-SHMEM-COPYRIGHT
+    }
+done
 
 python3 - "$WORK_DIR" "$JNI_DIR" "$PROVENANCE_DIR/provenance.json" "$REPOSITORY" <<'PY'
 import hashlib
