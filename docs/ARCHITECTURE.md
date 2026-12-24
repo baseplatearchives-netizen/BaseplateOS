@@ -35,7 +35,7 @@ BaseplateOS starts as an Android application that launches and manages a Linux u
 
 - [x] Create Android Gradle project and Compose launcher shell.
 - [x] Establish repository architecture and safety constraints.
-- [ ] Add runtime state model and Debian ARM64 bootstrap.
+- [x] Add app-private runtime workspace manager and install-state detection.\n- [ ] Add verified Debian ARM64 bootstrap.
 - [ ] Integrate and validate the proot execution layer.
 - [ ] Add terminal session management.
 - [ ] Add file browser and package-management UI backed by Debian tools.
