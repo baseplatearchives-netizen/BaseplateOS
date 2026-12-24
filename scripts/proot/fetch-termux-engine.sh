@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 LOCK_FILE="$ROOT_DIR/scripts/proot/runtime.lock.json"
-REPOSITORY="https://packages-cf.termux.dev/apt/termux-main"
+REPOSITORY="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["repository"])' "$LOCK_FILE")"
 WORK_DIR="$(mktemp -d)"
 JNI_DIR="$ROOT_DIR/app/src/main/jniLibs/arm64-v8a"
 LICENSE_DIR="$ROOT_DIR/app/src/main/assets/third-party-licenses"
@@ -19,9 +19,9 @@ done
 mkdir -p "$JNI_DIR" "$LICENSE_DIR" "$PROVENANCE_DIR"
 
 LOCK_JSON="$(cat "$LOCK_FILE")"
-PROOT_VERSION="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["proot"]["version"])' <<<"$LOCK_JSON")"
-TALLOC_VERSION="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["libtalloc"]["version"])' <<<"$LOCK_JSON")"
-SHMEM_VERSION="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["libandroid-shmem"]["version"])' <<<"$LOCK_JSON")"
+PROOT_VERSION="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"]["proot"]["version"])' <<<"$LOCK_JSON")"
+TALLOC_VERSION="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"]["libtalloc"]["version"])' <<<"$LOCK_JSON")"
+SHMEM_VERSION="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"]["libandroid-shmem"]["version"])' <<<"$LOCK_JSON")"
 
 echo "Fetching official Termux ARM64 package index..."
 INDEX_FILE=""
@@ -165,13 +165,13 @@ copy_copyright proot PROOT-COPYRIGHT
 copy_copyright libtalloc LIBTALLOC-COPYRIGHT
 copy_copyright libandroid-shmem LIBANDROID-SHMEM-COPYRIGHT
 
-python3 - "$WORK_DIR" "$JNI_DIR" "$PROVENANCE_DIR/provenance.json" <<'PY'
+python3 - "$WORK_DIR" "$JNI_DIR" "$PROVENANCE_DIR/provenance.json" "$REPOSITORY" <<'PY'
 import hashlib
 import json
 import os
 import sys
 
-work, native_dir, output = sys.argv[1:]
+work, native_dir, output, repository = sys.argv[1:]
 packages = {}
 for name in ("proot", "libtalloc", "libandroid-shmem"):
     with open(os.path.join(work, name + ".metadata"), encoding="utf-8") as source:
@@ -189,7 +189,7 @@ for name in ("libproot.so", "libproot-loader.so", "libtalloc.so", "libandroid-sh
 
 document = {
     "architecture": "arm64-v8a",
-    "sourceRepository": "https://packages.termux.dev/apt/termux-main",
+    "sourceRepository": repository,
     "packages": packages,
     "nativeFiles": files,
 }
