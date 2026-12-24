@@ -65,6 +65,12 @@ They are ignored by Git and are not committed as binary files. Android Gradle pa
 - Do not request Android root access.
 - BaseplateOS initially targets a pure ARM64 Debian userspace. It does not bundle a 32-bit guest loader or promise 32-bit compatibility.
 
+## Process supervision
+
+Terminal and App Center use one shared command runner. It reserves a single process slot, caps captured output, applies a per-command timeout and exposes a cancellation request for the tracked PRoot process. A process lease is reserved before process creation so a cancellation request cannot be lost while `ProcessBuilder` is starting.
+
+The current implementation terminates the tracked PRoot process. It has not yet proven that all guest descendants are cleaned up on every Android version or OEM build. Do not treat this as a complete process-group/PTY implementation, and do not claim that it can terminate arbitrary Android apps. Physical-device process-tree tests remain required.
+
 ## Runtime checks
 
 Before enabling terminal and package operations, BaseplateOS checks for:
