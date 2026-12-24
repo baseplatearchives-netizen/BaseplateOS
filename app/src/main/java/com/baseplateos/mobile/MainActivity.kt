@@ -472,17 +472,19 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
                 enabled = !state.terminalBusy
             )
             Spacer(Modifier.size(8.dp))
-            Button(
-                onClick = {
-                    model.executeTerminalCommand(command)
-                    command = ""
-                },
-                enabled = command.isNotBlank() && !state.terminalBusy,
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
-            ) {
-                if (state.terminalBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Ink, strokeWidth = 2.dp)
-                } else {
+            if (state.terminalBusy) {
+                OutlinedButton(onClick = { model.cancelLinuxOperation() }) {
+                    Text("Stop")
+                }
+            } else {
+                Button(
+                    onClick = {
+                        model.executeTerminalCommand(command)
+                        command = ""
+                    },
+                    enabled = command.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
+                ) {
                     Text("Run")
                 }
             }
@@ -536,11 +538,17 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
             ) {
                 Text("Search")
             }
-            OutlinedButton(
-                onClick = { model.updatePackageIndex() },
-                enabled = runtimeReady && !state.packageBusy
-            ) {
-                Text("Update APT index")
+            if (state.packageBusy) {
+                OutlinedButton(onClick = { model.cancelLinuxOperation() }) {
+                    Text("Cancel")
+                }
+            } else {
+                OutlinedButton(
+                    onClick = { model.updatePackageIndex() },
+                    enabled = runtimeReady
+                ) {
+                    Text("Update APT index")
+                }
             }
         }
 
