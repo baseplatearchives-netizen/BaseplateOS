@@ -1,19 +1,22 @@
-# BaseplateOS Mobile Architecture
+# BaseplateOS Architecture
 
-## Product decision
+## Product identity and first platform
 
-BaseplateOS starts as an Android application that manages a Linux userspace. Android remains the host operating system and supplies the kernel. The app does not replace Android, modify the boot image, request root, or claim to be a bootable ROM.
+BaseplateOS is an operating system project with its own system identity. Its first implementation target is Android, where BaseplateOS runs as a system environment and manages a real Linux userspace. Android remains the host and supplies the kernel.
+
+The current build does not replace Android, modify the boot image, request root, or claim to be a bootable ROM. This platform limitation does not change the product identity: BaseplateOS is being developed as an OS, not as a visual launcher or desktop simulation.
 
 ## Layers
 
-1. **Android shell** — Kotlin + Jetpack Compose; touch-first Home, Apps, Files, System, Terminal, App Center and Game Center.
+1. **BaseplateOS system shell** — Kotlin + Jetpack Compose; touch-first Home, Apps, Files, System, Terminal, App Center and Game Center surfaces.
 2. **Runtime manager** — app-private storage, installation state, rootfs size, host resource information and native runtime availability.
 3. **Linux userspace** — official Debian stable-slim ARM64 OCI image.
 4. **Image installer** — OCI registry authentication, ARM64 manifest selection, digest verification, tar extraction, whiteout handling and staged rootfs activation.
 5. **Native execution layer** — Termux-maintained PRoot, its unbundled loader, talloc and Android shared-memory library; prepared from pinned official Termux packages.
-6. **Command layer** — bounded non-interactive Linux command runner, terminal UI and an APT package facade.
-7. **Display bridge** — a separate display server and input bridge for graphical Linux applications. This remains future work.
-8. **Compatibility layer** — device-specific testing for graphical apps and games. This remains future work.
+6. **Process supervision** — a shared, single-operation process slot for Terminal and package actions, with a user-visible cancellation request, bounded output and execution timeout.
+7. **Package layer** — APT update, search, install and remove facade.
+8. **Display bridge** — a separate display server and input bridge for graphical Linux applications. This remains future work.
+9. **Compatibility layer** — device-specific testing for graphical apps and games. This remains future work.
 
 ## Runtime storage
 
@@ -60,22 +63,32 @@ The pinned ARM64 runtime packages are declared in `scripts/proot/runtime.lock.js
 - Prepares the runtime under `app/src/main/jniLibs/arm64-v8a/` for Android native-library extraction.
 - Writes a provenance manifest into the build directory.
 
-Generated native binaries are intentionally excluded from Git history. Package hashes taken from the same HTTPS package index detect transfer corruption and mismatch, but independent verification of signed repository metadata remains a hardening task before public distribution.
+Generated native binaries are intentionally not committed to Git. Package hashes taken from the same HTTPS package index detect transfer corruption and mismatch, but independent verification of signed repository metadata remains a hardening task before public distribution.
+
+## Process lifecycle and concurrency
+
+- Terminal and App Center share one `ProotCommandRunner`; a second Linux operation is rejected while a first operation owns the process slot.
+- A process lease is reserved before `ProcessBuilder.start()`, so a cancellation request made during process creation is not silently lost.
+- The UI can request cancellation for the tracked PRoot process.
+- Output is capped at 128 KiB per command, command input is bounded, and command execution has a bounded timeout.
+- The ViewModel requests cancellation of the tracked process when it is cleared.
+- This is not a process-group supervisor yet. Killing the tracked PRoot process does not establish that every possible descendant has exited on every Android build; that needs physical-device validation and a stronger session/process-group implementation.
+- BaseplateOS cannot terminate arbitrary Android applications from its sandbox.
 
 ## Performance targets
 
 - ARM64 first.
 - Avoid background services when the Linux workspace is stopped.
-- Stop Linux processes when the user explicitly closes the workspace.
+- Keep only one foreground PRoot command active.
+- Stop the tracked PRoot process when cancellation is requested.
 - Keep the Compose shell lightweight and defer expensive UI work.
 - Display measured memory and storage rather than invented quotas.
 - Do not promise higher performance until measured on physical devices.
-- Use bounded output and execution limits for non-interactive command operations.
 
 ## Feature status
 
-- [x] Android Gradle project and Compose launcher shell.
-- [x] Home, Apps, Files, System, Terminal, App Center and Game Center UI.
+- [x] BaseplateOS system shell and Android-first application foundation.
+- [x] Home, Apps, Files, System, Terminal, App Center and Game Center surfaces.
 - [x] App-private runtime workspace manager.
 - [x] Debian ARM64 OCI installer implementation.
 - [x] Registry metadata and image layer digest verification.
@@ -83,17 +96,18 @@ Generated native binaries are intentionally excluded from Git history. Package h
 - [x] Read-only rootfs browser with path containment checks.
 - [x] Pinned native PRoot package preparation script.
 - [x] Bounded command runner and APT package facade.
-- [x] JVM tests for rootfs browser isolation.
+- [x] Shared PRoot process slot and cancellation UI.
+- [x] JVM tests for rootfs browser isolation and process-session management.
+- [ ] Independently verify signed Termux repository metadata.
 - [ ] Validate Debian installation on physical ARM64 Android devices.
 - [ ] Validate native PRoot startup and commands on physical devices.
-- [ ] Implement a real PTY for interactive shells.
-- [ ] Add terminal session lifecycle and process cleanup.
-- [ ] Add package install/remove confirmations and progress details.
+- [ ] Confirm descendant process cleanup on Android 13, 14 and 15 devices.
+- [ ] Implement a real PTY for interactive shells, readline and full-screen terminal programs.
+- [ ] Add package transaction progress, cancellation and recovery at the APT layer.
 - [ ] Implement a graphical desktop bridge and touch/keyboard input.
 - [ ] Test GPU and game compatibility per device.
+- [ ] Research a bootable independent BaseplateOS platform as a separate engineering target.
 
 ## Honest compatibility boundary
 
 A Debian ARM64 userspace can run many command-line Linux programs only with a working Android-compatible PRoot engine. It does not automatically provide desktop graphics, x86 compatibility, GPU acceleration, or support for PC games. Each additional layer requires its own implementation and device testing.
-
-The GitHub workflow prepares and verifies the native runtime inputs, compiles Kotlin sources and runs JVM tests without building or publishing a distributable APK. APK packaging is intentionally postponed.
