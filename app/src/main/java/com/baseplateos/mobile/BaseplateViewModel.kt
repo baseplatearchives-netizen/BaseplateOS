@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.baseplateos.mobile.runtime.DebianPackageManager
 import com.baseplateos.mobile.runtime.OciDebianInstaller
 import com.baseplateos.mobile.runtime.ProotCommandRunner
 import com.baseplateos.mobile.runtime.RuntimeManager
@@ -17,7 +18,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class LauncherState(
+data class PackageSearchItem(val name: String, val description: String)\n\ndata class LauncherState(
     val runtime: RuntimeManager.Status? = null,
     val isPreparing: Boolean = false,
     val isInstalling: Boolean = false,
@@ -31,8 +32,7 @@ data class LauncherState(
     val appStorageAvailableBytes: Long = 0L,
     val terminalOutput: String = "BaseplateOS console\\nLinux command execution requires the native PRoot runtime.",
     val terminalBusy: Boolean = false,
-    val terminalExitCode: Int? = null
-)
+    val terminalExitCode: Int? = null,\n    val packageBusy: Boolean = false,\n    val packageItems: List<PackageSearchItem> = emptyList(),\n    val packageOutput: String = ""\n)
 
 class BaseplateViewModel(application: Application) : AndroidViewModel(application) {
     private val runtimeManager = RuntimeManager(application)
@@ -137,6 +137,58 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     fun clearMessages() {
         _state.update { it.copy(error = null, notice = null) }
     }
+\n    fun searchPackages(query: String) {
+        runPackageOperation("Searching Debian packages") { it.search(query) }
+    }
+
+    fun updatePackageIndex() {
+        runPackageOperation("Updating APT package index") { it.updateIndex() }
+    }
+
+    fun installPackage(packageName: String) {
+        runPackageOperation("Installing " + packageName) { it.install(packageName) }
+    }
+
+    fun removePackage(packageName: String) {
+        runPackageOperation("Removing " + packageName) { it.remove(packageName) }
+    }
+
+    private fun runPackageOperation(
+        label: String,
+        operation: (DebianPackageManager) -> ProotCommandRunner.Result
+    ) {
+        if (_state.value.packageBusy) return
+        viewModelScope.launch {
+            _state.update { it.copy(packageBusy = true, packageOutput = label + "...", error = null) }
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    operation(DebianPackageManager(ProotCommandRunner(runtimeManager)))
+                }
+                val parsed = result.output.lineSequence().mapNotNull { line ->
+                    val separator = line.indexOf(" - ")
+                    if (separator <= 0) return@mapNotNull null
+                    val name = line.substring(0, separator).trim()
+                    if (!name.matches(Regex("[a-z0-9][a-z0-9+.-]*"))) return@mapNotNull null
+                    PackageSearchItem(name, line.substring(separator + 3).trim())
+                }.distinctBy { it.name }.take(80).toList()
+                _state.update {
+                    it.copy(
+                        packageItems = if (label.startsWith("Searching")) parsed else it.packageItems,
+                        packageOutput = result.output +
+                            "\\nExit code: " + result.exitCode +
+                            if (result.timedOut) "\\nOperation timed out." else ""
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(packageOutput = "Error: " + (error.message ?: "Package operation failed."))
+                }
+            } finally {
+                _state.update { it.copy(packageBusy = false) }
+            }
+        }
+    }
+
 
     fun executeTerminalCommand(command: String) {
         if (_state.value.terminalBusy) return
