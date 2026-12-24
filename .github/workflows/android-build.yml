@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  compile:
+  test:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -31,8 +31,8 @@ jobs:
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses >/dev/null
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle
@@ -40,5 +40,5 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Compile Kotlin sources
-        run: gradle :app:compileDebugKotlin --stacktrace
+      - name: Compile and run JVM tests (no APK packaging)
+        run: gradle :app:testDebugUnitTest --stacktrace
