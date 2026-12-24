@@ -185,8 +185,12 @@ class OciDebianInstaller(
         try {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream.bufferedReader().use { it.readText() }
             require(code in 200..299) { "Docker registry authentication failed (HTTP $code)" }
+            val body = stream.use { input ->
+                val bytes = input.readNBytes(MAX_AUTH_BYTES + 1)
+                require(bytes.size <= MAX_AUTH_BYTES) { "Registry token response is unexpectedly large" }
+                String(bytes, Charsets.UTF_8)
+            }
             return JSONObject(body).optString("token").ifBlank {
                 JSONObject(body).optString("access_token")
             }.also { require(it.isNotBlank()) { "Registry did not provide a pull token" } }
@@ -208,10 +212,26 @@ class OciDebianInstaller(
         }
         try {
             val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val bytes = stream.use { it.readBytes() }
             require(code in 200..299) { "Debian registry request failed (HTTP $code)" }
-            require(bytes.size <= MAX_JSON_BYTES) { "Registry metadata response is unexpectedly large" }
+            val announcedLength = connection.contentLengthLong
+            require(announcedLength < 0L || announcedLength <= MAX_JSON_BYTES) {
+                "Registry metadata response is unexpectedly large"
+            }
+            val bytes = connection.inputStream.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    require(total <= MAX_JSON_BYTES) {
+                        "Registry metadata response is unexpectedly large"
+                    }
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
             val body = String(bytes, Charsets.UTF_8)
             val headerDigest = connection.getHeaderField("Docker-Content-Digest").orEmpty()
             val pathDigest = path.substringAfterLast('/').takeIf { it.startsWith("sha256:") }.orEmpty()
@@ -486,6 +506,7 @@ class OciDebianInstaller(
         const val MIB = 1024L * 1024L
         const val MAX_LAYER_BYTES = 2L * 1024L * 1024L * 1024L
         const val MAX_JSON_BYTES = 8 * 1024 * 1024
+        const val MAX_AUTH_BYTES = 128 * 1024
         const val INDEX_ACCEPT =
             "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
         const val MANIFEST_ACCEPT =
