@@ -56,8 +56,10 @@ See [Native Runtime Integration](NATIVE_RUNTIME.md).
 ## Native runtime
 
 The pinned ARM64 runtime packages are declared in `scripts/proot/runtime.lock.json`. The preparation script:
-- Downloads official Termux packages for the pinned versions.
-- Checks archive size and SHA-256 against the official HTTPS package index.
+- Downloads the official Termux keyring files from a pinned Termux package-source commit and verifies each Git blob object ID.
+- Verifies the signed Termux `InRelease` document with `gpgv` using only those pinned public keys.
+- Verifies the ARM64 `Packages` index size and SHA-256 against the verified `Release` payload.
+- Downloads the pinned package versions and checks each archive size and SHA-256 against the now-authenticated package index.
 - Extracts PRoot, its external ELF loader, talloc and Android shared-memory support.
 - Verifies each extracted ELF file is AArch64.
 - Prepares the runtime under `app/src/main/jniLibs/arm64-v8a/` for Android native-library extraction.
