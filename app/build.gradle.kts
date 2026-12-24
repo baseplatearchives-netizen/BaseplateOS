@@ -28,6 +28,9 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // PRoot and its loader are ELF executables stored in the native
+            // library directory; preserve their symbols and ELF metadata.
+            keepDebugSymbols += setOf("**/libproot.so", "**/libproot-loader.so")
         }
     }
 
