@@ -1,6 +1,22 @@
 {
   "architecture": "aarch64",
   "repository": "https://packages.termux.dev/apt/termux-main",
+  "termuxRepositoryKeyring": {
+    "sourceRepository": "termux/termux-packages",
+    "sourceCommit": "718b6a7479d8961fc3f9fc444b29a996fbe460af",
+    "packageVersion": "3.15",
+    "gitObjectFormat": "sha1",
+    "keys": [
+      { "file": "agnostic-apollo.gpg", "gitBlobSha": "2ad4eeda5d3ba72f0bed54eb11de257cf181a396" },
+      { "file": "grimler.gpg", "gitBlobSha": "b681819339118aa488dec7a16a54e72c6b630e4e" },
+      { "file": "kcubeterm.gpg", "gitBlobSha": "69c7cabd56650cab65abca429a8508a09418c0ad" },
+      { "file": "landfillbaby.gpg", "gitBlobSha": "b8d149ad7de2723a85dfdff5a9c2807c710aed30" },
+      { "file": "mradityaalok.gpg", "gitBlobSha": "a4abdbb4b87fff23969e18e3ebb15e7edc739944" },
+      { "file": "2096779623.gpg", "gitBlobSha": "95d9781b3f8d06dd71769e3cc5a3f36ea61c9efe" },
+      { "file": "thunder-coding.gpg", "gitBlobSha": "513618fb882439b3d14c309a7e586e19d85660cd" },
+      { "file": "termux-autobuilds.gpg", "gitBlobSha": "c5ed76a1b9a1f2bc2e296bdd5ca50cf1f1f12706" }
+    ]
+  },
   "packages": {
     "proot": {
       "version": "5.1.107.105",
