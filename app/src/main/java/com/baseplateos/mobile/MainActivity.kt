@@ -154,12 +154,7 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
                 "System" -> SystemScreen(state)
                 "Files" -> FilesScreen(state)
                 "Terminal" -> TerminalScreen(state, model)
-                "App Center" -> StatusScreen(
-                    title = "App Center",
-                    subtitle = "The package browser will connect to Debian APT after the Linux command runtime is ready.",
-                    status = "No packages are being installed by this preview. The next step is a safe APT bridge.",
-                    icon = Icons.Rounded.Apps
-                )
+                "App Center" -> AppCenterScreen(state, model)
                 "Game Center" -> StatusScreen(
                     title = "Game Center",
                     subtitle = "BaseplateOS will report real device and graphics capabilities before showing game compatibility.",
@@ -486,6 +481,116 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
             lineHeight = 14.sp,
             modifier = Modifier.padding(top = 6.dp)
         )
+    }
+}
+
+@Composable
+private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
+    var query by remember { mutableStateOf("") }
+    val runtimeReady = state.runtime?.debianInstalled == true && state.runtime?.prootAvailable == true
+
+    Column(Modifier.fillMaxSize()) {
+        Text("App Center", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text("Manage packages from the Debian repositories.", color = Muted, fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
+
+        if (!runtimeReady) {
+            InfoCard(
+                "LINUX RUNTIME NOT READY",
+                "The Debian filesystem can be installed separately, but APT needs the native PRoot runtime to execute commands. Package actions stay disabled until that runtime passes validation."
+            )
+        }
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it.take(80) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Search packages") },
+            enabled = runtimeReady && !state.packageBusy
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { model.searchPackages(query) },
+                enabled = runtimeReady && query.isNotBlank() && !state.packageBusy,
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
+            ) {
+                Text("Search")
+            }
+            OutlinedButton(
+                onClick = { model.updatePackageIndex() },
+                enabled = runtimeReady && !state.packageBusy
+            ) {
+                Text("Update APT index")
+            }
+        }
+
+        if (state.packageBusy) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = Accent,
+                trackColor = PanelRaised
+            )
+        }
+
+        if (state.packageOutput.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF090C12))
+            ) {
+                Text(
+                    state.packageOutput.takeLast(1800),
+                    color = Muted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Text("SEARCH RESULTS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        Spacer(Modifier.height(6.dp))
+        LazyColumn(modifier = Modifier.weight(1f)) {
+            items(state.packageItems) { item ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    shape = RoundedCornerShape(15.dp),
+                    colors = CardDefaults.cardColors(containerColor = Panel)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(item.description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+                        }
+                        TextButton(
+                            onClick = { model.installPackage(item.name) },
+                            enabled = runtimeReady && !state.packageBusy
+                        ) {
+                            Text("Install", color = Accent)
+                        }
+                    }
+                }
+            }
+            if (state.packageItems.isEmpty()) {
+                item {
+                    Text(
+                        "Search Debian's package index to see available software.",
+                        color = Muted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
