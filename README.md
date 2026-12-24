@@ -1,32 +1,54 @@
 # BaseplateOS
 
-**BaseplateOS Mobile** is an Android-first Linux environment and launcher project.
+**BaseplateOS Mobile** is an Android-first launcher and Linux userspace project. The design combines a familiar desktop layout with a touch-first mobile interface.
 
-The first milestone is an Android application that manages a Debian ARM64 userspace and presents a touch-first hybrid desktop inspired by Windows and Linux. Android remains the host operating system: this project does not replace the device kernel or claim to be a bootable ROM.
+> Development branch: `mobile-linux-foundation`. This is an early engineering build, not a daily-driver OS.
 
-## Current target
+## What is in the repository
 
-- Android 8.0+ (API 26+), ARM64 devices first
-- Lightweight interface designed for phones and 4 GB RAM devices
-- Debian userspace as the initial Linux distribution
-- Launcher, terminal, files, app management and gaming compatibility as staged features
+- Kotlin + Jetpack Compose Android shell
+- Home, Apps, Files, System, Terminal and Game Center screens
+- Debian ARM64 OCI installer for the official Debian `stable-slim` image
+- SHA-256 verification for registry metadata and image layers
+- Staged root filesystem extraction with OCI whiteout handling and a transactional install swap
+- Read-only Debian rootfs file browser with path/symlink containment checks
+- Guarded non-interactive PRoot command runner (requires a native PRoot runtime that is not bundled yet)
+- JVM tests for rootfs browser isolation
+- GitHub Actions compile/unit-test workflow; it does not package a distributable APK
 
-## Important architecture note
+## Platform and architecture
 
-An Android launcher UI is not itself a Linux distribution. A usable Linux environment needs a userspace, a process/container compatibility layer (such as proot), storage permissions, networking, and a way to display graphical applications. Those pieces are being implemented in stages and will be clearly marked as unavailable until they actually work.
+Android remains the host OS and supplies the kernel. BaseplateOS installs a Linux userspace in app-private storage; it does not replace Android, install a new kernel, or require root access.
 
-The first Android milestone focuses on the launcher shell and a safe runtime-management foundation. It will not promise desktop game compatibility or Roblox support until device-specific graphics and input support are verified.
+The initial target is ARM64 Android devices. The Debian installer resolves the official OCI image for `linux/arm64`, verifies digests, then extracts it into an isolated staging directory before activating it.
 
-## Project structure
+See:
+- [Architecture](docs/ARCHITECTURE.md)
+- [Native PRoot integration plan](docs/NATIVE_RUNTIME.md)
 
-- `app/` — Android application
-- `docs/` — architecture, security and development notes
-- `scripts/` — development helpers
+## Current implementation status
 
-## Build
+| Area | Status |
+|---|---|
+| Android Compose shell | Implemented |
+| Debian ARM64 OCI installer | Implemented; device validation pending |
+| Rootfs file browser | Implemented as read-only |
+| System information | Implemented |
+| PRoot native executable | Not bundled yet |
+| Working Linux command execution | Blocked on native PRoot integration |
+| APT package center | Planned |
+| Full PTY terminal | Planned |
+| Graphical Linux desktop | Planned |
+| Gaming / GPU bridge | Research and device validation required |
 
-Open this repository in Android Studio and sync the Gradle project. The app module uses Kotlin and Jetpack Compose.
+## Build and checks
 
-## Status
+Open the repository in Android Studio and sync Gradle. The project uses Java 17, Android Gradle Plugin 8.7.3 and Android API 35.
 
-Early development. Not ready to install as a daily-driver operating system.
+GitHub Actions runs `gradle :app:testDebugUnitTest` to compile the app and run JVM unit tests. It intentionally does not build or publish an installable APK at this stage.
+
+## Important compatibility notes
+
+A Debian ARM64 filesystem alone is not a Linux VM or a runnable desktop. A compatible Android PRoot executable and its native dependencies are still required for command execution. Graphical applications and games additionally need a display bridge and compatible graphics support. Neither GPU acceleration nor Roblox/PC game compatibility is promised.
+
+BaseplateOS is under active development. Keep your normal Android installation intact; this project is designed to run alongside it.
