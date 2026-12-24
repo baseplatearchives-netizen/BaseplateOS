@@ -1,15 +1,11 @@
 package com.baseplateos.mobile.runtime
 
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Executes non-interactive commands inside the Debian userspace once a
- * compatible PRoot executable is bundled. No Android root access is used.
- *
- * This is intentionally a command runner, not a PTY terminal emulator;
- * full-screen terminal applications need a real pseudo-terminal integration.
+ * Executes bounded, non-interactive commands inside Debian through the
+ * packaged Android PRoot engine. A full PTY is a separate milestone.
  */
 class ProotCommandRunner(private val runtime: RuntimeManager) {
     data class Result(
@@ -25,10 +21,15 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
         require(timeoutMs in 1_000L..MAX_TIMEOUT_MS) { "Invalid command timeout." }
 
         val proot = runtime.prootExecutable()
-            ?: throw IllegalStateException("The native PRoot runtime has not been installed.")
+            ?: throw IllegalStateException("The Android PRoot engine is not installed.")
+        val loader = runtime.prootLoader()
+            ?: throw IllegalStateException("The PRoot ELF loader is missing from the native library directory.")
         val rootfs = runtime.rootfsDirectory
-        require(File(rootfs, "etc/debian_version").isFile) {
+        require(java.io.File(rootfs, "etc/debian_version").isFile) {
             "Install Debian before opening the Linux terminal."
+        }
+        require(runtime.tempDirectory.isDirectory || runtime.tempDirectory.mkdirs()) {
+            "Could not prepare the PRoot temporary directory."
         }
 
         val args = listOf(
@@ -48,15 +49,32 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
             "LANG=C.UTF-8",
             "DEBIAN_FRONTEND=noninteractive",
             "TERM=xterm-256color",
+            "TMPDIR=/tmp",
             "/bin/sh", "-lc", command
         )
 
-        val process = ProcessBuilder(args)
+        val processBuilder = ProcessBuilder(args)
             .directory(runtime.runtimeDirectory)
             .redirectErrorStream(true)
-            .start()
 
+        // Keep host Android paths available to the Bionic-linked PRoot binary,
+        // but do not leak the Android app's full inherited environment into it.
+        val environment = processBuilder.environment()
+        environment.clear()
+        environment["ANDROID_ROOT"] = "/system"
+        environment["ANDROID_DATA"] = "/data"
+        environment["HOME"] = runtime.runtimeDirectory.absolutePath
+        environment["TMPDIR"] = runtime.tempDirectory.absolutePath
+        environment["PATH"] = "/system/bin:/system/xbin"
+        environment["LANG"] = "C"
+        environment["TERM"] = "xterm-256color"
+        environment["LD_LIBRARY_PATH"] = runtime.nativeLibraryDirectory.absolutePath
+        environment["PROOT_LOADER"] = loader.absolutePath
+        environment["PROOT_TMP_DIR"] = runtime.tempDirectory.absolutePath
+
+        val process = processBuilder.start()
         process.outputStream.close()
+
         val output = ByteArrayOutputStream()
         val truncated = booleanArrayOf(false)
         val reader = Thread {
