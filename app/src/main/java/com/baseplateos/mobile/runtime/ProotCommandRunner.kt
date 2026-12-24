@@ -86,13 +86,13 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
         val truncated = booleanArrayOf(false)
 
         try {
-            process = processBuilder.start()
-            sessions.attach(lease, process)
-            process.outputStream.close()
+            val startedProcess = processBuilder.start()
+            process = startedProcess
+            sessions.attach(lease, startedProcess)
+            startedProcess.outputStream.close()
 
-            val runningProcess = process
-            reader = Thread {
-                runningProcess.inputStream.use { input ->
+            val outputReader = Thread {
+                startedProcess.inputStream.use { input ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
                         val count = input.read(buffer)
@@ -109,19 +109,20 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
                 isDaemon = true
                 start()
             }
+            reader = outputReader
 
-            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            val finished = startedProcess.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
             if (!finished) {
-                process.destroyForcibly()
-                process.waitFor(PROCESS_CLEANUP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                startedProcess.destroyForcibly()
+                startedProcess.waitFor(PROCESS_CLEANUP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             }
-            reader.join(OUTPUT_DRAIN_TIMEOUT_MS)
+            outputReader.join(OUTPUT_DRAIN_TIMEOUT_MS)
 
             val wasCancelled = lease.cancelled
             val text = synchronized(output) { output.toString(Charsets.UTF_8.name()) }
             return Result(
                 output = text + if (truncated[0]) "\n[Output truncated by BaseplateOS]" else "",
-                exitCode = if (finished && !wasCancelled) process.exitValue() else -1,
+                exitCode = if (finished && !wasCancelled) startedProcess.exitValue() else -1,
                 timedOut = !finished && !wasCancelled,
                 truncated = truncated[0],
                 cancelled = wasCancelled
@@ -134,8 +135,10 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
             process?.let {
                 if (it.isAlive) runCatching { it.destroyForcibly() }
             }
-            if (reader?.isAlive == true) {
-                runCatching { reader.join(OUTPUT_DRAIN_TIMEOUT_MS) }
+            reader?.let { outputReader ->
+                if (outputReader.isAlive) {
+                    runCatching { outputReader.join(OUTPUT_DRAIN_TIMEOUT_MS) }
+                }
             }
             sessions.release(lease)
         }
