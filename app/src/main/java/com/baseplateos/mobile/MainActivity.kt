@@ -303,7 +303,11 @@ private fun SystemScreen(state: LauncherState) {
         InfoCard("DEVICE MEMORY", "$available available / $total total")
         InfoCard("FREE DEVICE STORAGE", storage)
         InfoCard("LINUX DISTRIBUTION", if (status?.debianInstalled == true) "Debian " + (status.debianVersion ?: "installed") else "Not installed")
-        InfoCard("NATIVE RUNTIME", if (status?.prootAvailable == true) "PRoot executable detected" else "Not installed")
+        InfoCard(
+            "NATIVE RUNTIME",
+            if (status?.prootAvailable == true) "PRoot ARM64 files detected"
+            else "Missing: " + (status?.missingNativeFiles.orEmpty().joinToString().ifBlank { "not checked" })
+        )
         InfoCard("ROOTFS SIZE", formatBytes(status?.rootfsBytes ?: 0L))
         InfoCard("WORKSPACE LOCATION", status?.storagePath ?: "Not prepared")
         Text(
@@ -426,9 +430,18 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
         }
         Spacer(Modifier.height(10.dp))
         if (state.runtime?.debianInstalled != true || state.runtime?.prootAvailable != true) {
+            val missing = state.runtime?.missingNativeFiles.orEmpty()
             InfoCard(
                 "RUNTIME NOT READY",
-                "Debian is a filesystem, not an executable shell by itself. The ARM64 PRoot binary still has to be integrated and validated before commands can run."
+                when {
+                    state.runtime?.debianInstalled != true ->
+                        "Install the Debian ARM64 filesystem before opening the Linux terminal."
+                    missing.isNotEmpty() ->
+                        "Missing Android native runtime files: " + missing.joinToString() +
+                            ". The runtime bundle is prepared by CI and must be included in an ARM64 Android build."
+                    else ->
+                        "The native runtime is present, but command execution still needs physical-device validation."
+                }
             )
         }
         Card(
@@ -497,7 +510,12 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
         if (!runtimeReady) {
             InfoCard(
                 "LINUX RUNTIME NOT READY",
-                "The Debian filesystem can be installed separately, but APT needs the native PRoot runtime to execute commands. Package actions stay disabled until that runtime passes validation."
+                if (state.runtime?.debianInstalled != true) {
+                    "Install Debian ARM64 before using the package manager."
+                } else {
+                    "Missing native files: " + state.runtime?.missingNativeFiles.orEmpty().joinToString() +
+                        ". APT stays disabled until PRoot and its libraries are packaged and verified."
+                }
             )
         }
 
