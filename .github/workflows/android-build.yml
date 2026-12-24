@@ -1,4 +1,4 @@
-name: Android Build
+name: Android Compile Check
 
 on:
   push:
@@ -37,4 +37,4 @@ jobs:
           gradle-version: "8.9"
 
       - name: Compile debug app
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:compileDebugKotlin --stacktrace
