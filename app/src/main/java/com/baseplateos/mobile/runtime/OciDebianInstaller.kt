@@ -187,9 +187,17 @@ class OciDebianInstaller(
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             require(code in 200..299) { "Docker registry authentication failed (HTTP $code)" }
             val body = stream.use { input ->
-                val bytes = input.readNBytes(MAX_AUTH_BYTES + 1)
-                require(bytes.size <= MAX_AUTH_BYTES) { "Registry token response is unexpectedly large" }
-                String(bytes, Charsets.UTF_8)
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    require(output.size() + count <= MAX_AUTH_BYTES) {
+                        "Registry token response is unexpectedly large"
+                    }
+                    output.write(buffer, 0, count)
+                }
+                String(output.toByteArray(), Charsets.UTF_8)
             }
             return JSONObject(body).optString("token").ifBlank {
                 JSONObject(body).optString("access_token")
