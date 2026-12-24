@@ -141,8 +141,14 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
                         modifier = Modifier.background(PanelRaised, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp)
                     )
                 }
-                TextButton(onClick = { model.refresh() }) {
-                    Text("Refresh", color = Accent, fontSize = 12.sp)
+                val linuxOperationBusy = state.terminalBusy || state.packageBusy
+                TextButton(
+                    onClick = {
+                        if (linuxOperationBusy) model.cancelLinuxOperation() else model.refresh()
+                    },
+                    enabled = linuxOperationBusy || (!state.isPreparing && !state.isInstalling),
+                ) {
+                    Text(if (linuxOperationBusy) "Stop task" else "Refresh", color = Accent, fontSize = 12.sp)
                 }
             }
 
