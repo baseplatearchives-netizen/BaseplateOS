@@ -114,6 +114,7 @@ class OciDebianInstaller(
         val compressedBytes = layers.sumOf { it.descriptor.size }
         checkStorageSpace(compressedBytes)
 
+        downloads.listFiles()?.filter { it.name.endsWith(".layer") }?.forEach(::deleteTree)
         deleteTree(staging)
         check(staging.mkdirs()) { "Could not create the temporary Debian rootfs" }
 
@@ -208,10 +209,18 @@ class OciDebianInstaller(
         try {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream.bufferedReader().use { it.readText() }
+            val bytes = stream.use { it.readBytes() }
             require(code in 200..299) { "Debian registry request failed (HTTP $code)" }
-            val digest = connection.getHeaderField("Docker-Content-Digest").orEmpty()
-            return RegistryResponse(body, digest)
+            require(bytes.size <= MAX_JSON_BYTES) { "Registry metadata response is unexpectedly large" }
+            val body = String(bytes, Charsets.UTF_8)
+            val headerDigest = connection.getHeaderField("Docker-Content-Digest").orEmpty()
+            val pathDigest = path.substringAfterLast('/').takeIf { it.startsWith("sha256:") }.orEmpty()
+            val expectedDigest = pathDigest.ifBlank { headerDigest }
+            if (expectedDigest.isNotBlank()) {
+                val actualDigest = sha256(bytes)
+                require(actualDigest == expectedDigest) { "Registry metadata checksum mismatch" }
+            }
+            return RegistryResponse(body, headerDigest)
         } finally {
             connection.disconnect()
         }
@@ -389,8 +398,16 @@ class OciDebianInstaller(
             link.parentFile.toPath().resolve(rawTarget).normalize()
         }
         require(desired.startsWith(rootPath)) { "Symlink escaped Debian rootfs" }
-        val relative = link.parentFile.toPath().relativize(desired)
-        return relative
+        var cursor: Path? = desired
+        while (cursor != null && cursor.startsWith(rootPath)) {
+            if (Files.exists(cursor)) {
+                require(cursor.toRealPath().startsWith(rootPath)) {
+                    "Symlink resolved outside Debian rootfs"
+                }
+            }
+            cursor = cursor.parent
+        }
+        return link.parentFile.toPath().relativize(desired)
     }
 
     private fun ensureParent(file: File) {
@@ -454,6 +471,13 @@ class OciDebianInstaller(
         return total
     }
 
+    private fun sha256(bytes: ByteArray): String {
+        val hex = MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        return "sha256:$hex"
+    }
+
     private fun emit(phase: String, percent: Int, detail: String) {
         onProgress(Progress(phase, percent.coerceIn(0, 100), detail))
     }
@@ -461,6 +485,7 @@ class OciDebianInstaller(
     private companion object {
         const val MIB = 1024L * 1024L
         const val MAX_LAYER_BYTES = 2L * 1024L * 1024L * 1024L
+        const val MAX_JSON_BYTES = 8 * 1024 * 1024
         const val INDEX_ACCEPT =
             "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
         const val MANIFEST_ACCEPT =
