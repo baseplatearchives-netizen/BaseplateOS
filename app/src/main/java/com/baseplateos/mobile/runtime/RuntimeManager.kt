@@ -3,6 +3,7 @@ package com.baseplateos.mobile.runtime
 import android.content.Context
 import android.os.StatFs
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Owns app-private Linux userspace storage and discovers the PRoot engine
@@ -42,7 +43,52 @@ class RuntimeManager(context: Context) {
                 throw IllegalStateException("Could not create BaseplateOS directory: \${directory.name}")
             }
         }
+        recoverInterruptedInstall()
         return status()
+    }
+
+    /**
+     * If Android stops the app while the installer is swapping rootfs folders,
+     * recover the last verified filesystem rather than leaving the runtime
+     * without a Debian root.
+     */
+    private fun recoverInterruptedInstall() {
+        val previous = File(runtimeDirectory, "rootfs.previous")
+        if (!previous.exists()) return
+
+        val activeValid = isValidRootfs(rootfsDirectory)
+        val previousValid = isValidRootfs(previous)
+
+        when {
+            activeValid -> deleteTreeWithoutFollowingLinks(previous)
+            previousValid -> {
+                deleteTreeWithoutFollowingLinks(rootfsDirectory)
+                if (!previous.renameTo(rootfsDirectory)) {
+                    throw IllegalStateException("Could not restore the previous Debian filesystem.")
+                }
+            }
+            else -> {
+                // Neither folder is a validated Debian install. Keep the app
+                // recoverable and let the user start a clean installation.
+                deleteTreeWithoutFollowingLinks(previous)
+            }
+        }
+    }
+
+    private fun isValidRootfs(directory: File): Boolean =
+        File(directory, "etc/debian_version").isFile &&
+            File(directory, ".baseplate-image.json").isFile &&
+            (File(directory, "bin").exists() || File(directory, "usr/bin").isDirectory)
+
+    private fun deleteTreeWithoutFollowingLinks(file: File) {
+        val path = file.toPath()
+        if (!Files.exists(path) && !Files.isSymbolicLink(path)) return
+        if (Files.isSymbolicLink(path) || !file.isDirectory) {
+            Files.deleteIfExists(path)
+            return
+        }
+        file.listFiles()?.forEach(::deleteTreeWithoutFollowingLinks)
+        Files.deleteIfExists(path)
     }
 
     fun status(): Status {
