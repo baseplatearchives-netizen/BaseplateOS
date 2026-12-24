@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.baseplateos.mobile.runtime.OciDebianInstaller
+import com.baseplateos.mobile.runtime.ProotCommandRunner
 import com.baseplateos.mobile.runtime.RuntimeManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +28,10 @@ data class LauncherState(
     val notice: String? = null,
     val totalMemoryBytes: Long = 0L,
     val availableMemoryBytes: Long = 0L,
-    val appStorageAvailableBytes: Long = 0L
+    val appStorageAvailableBytes: Long = 0L,
+    val terminalOutput: String = "BaseplateOS console\\nLinux command execution requires the native PRoot runtime.",
+    val terminalBusy: Boolean = false,
+    val terminalExitCode: Int? = null
 )
 
 class BaseplateViewModel(application: Application) : AndroidViewModel(application) {
@@ -133,6 +137,43 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     fun clearMessages() {
         _state.update { it.copy(error = null, notice = null) }
     }
+
+    fun executeTerminalCommand(command: String) {
+        if (_state.value.terminalBusy) return
+        viewModelScope.launch {
+            _state.update { it.copy(terminalBusy = true, error = null, terminalExitCode = null) }
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    ProotCommandRunner(runtimeManager).execute(command)
+                }
+                val suffix = if (result.timedOut) "\\n[Command timed out]" else "\\n[Exit code: " + result.exitCode + "]"
+                _state.update {
+                    val combined = it.terminalOutput + "\\n$ " + command + "\\n" + result.output + suffix
+                    it.copy(
+                        terminalOutput = combined.takeLast(64 * 1024),
+                        terminalExitCode = result.exitCode
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(terminalOutput = (it.terminalOutput + "\\n$ " + command + "\\nError: " +
+                        (error.message ?: "Command failed.")).takeLast(64 * 1024))
+                }
+            } finally {
+                _state.update { it.copy(terminalBusy = false) }
+            }
+        }
+    }
+
+    fun clearTerminal() {
+        _state.update {
+            it.copy(
+                terminalOutput = "BaseplateOS console\\nLinux command execution requires the native PRoot runtime.",
+                terminalExitCode = null
+            )
+        }
+    }
+
 
     private fun readMemory(): Pair<Long, Long> {
         val activityManager = getApplication<Application>()
