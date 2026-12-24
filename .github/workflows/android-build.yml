@@ -43,7 +43,7 @@ jobs:
           gradle-version: "8.9"
 
       - name: Install native runtime tools
-        run: sudo apt-get update && sudo apt-get install -y patchelf xz-utils
+        run: sudo apt-get update && sudo apt-get install -y patchelf xz-utils gpgv
 
       - name: Fetch and verify ARM64 PRoot engine
         run: bash scripts/proot/fetch-termux-engine.sh
