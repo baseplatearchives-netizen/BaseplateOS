@@ -18,7 +18,7 @@ See `scripts/proot/runtime.lock.json` for the package versions and upstream sour
 
 The Termux PRoot package recipe identifies the PRoot fork, its Android-specific build flags, the unbundled loader, and the two runtime dependencies:
 - https://github.com/termux/proot/tree/v5.1.107.105
-- https://github.com/termux/termux-packages/blob/master/packages/proot/build.sh
+- https://github.com/termux/termux-packages/blob/718b6a7479d8961fc3f9fc444b29a996fbe460af/packages/proot/build.sh
 - https://github.com/termux/termux-packages/blob/master/packages/libtalloc/build.sh
 - https://github.com/termux/termux-packages/blob/master/packages/libandroid-shmem/build.sh
 
@@ -31,17 +31,21 @@ bash scripts/proot/fetch-termux-engine.sh
 ```
 
 The script:
-1. Reads the pinned package versions from `runtime.lock.json`.
-2. Downloads the official Termux ARM64 package index over HTTPS.
-3. Selects the exact pinned versions and reads each package's filename, size and SHA-256 from that index.
-4. Downloads the three packages and checks the downloaded size and SHA-256 before extracting them.
-5. Extracts the PRoot executable, its ARM64 loader and both runtime libraries.
-6. Makes the package's versioned talloc dependency resolvable under the Android native-library filename.
-7. Verifies all four extracted ELF files are AArch64.
-8. Copies the package-provided copyright notices into app assets.
-9. Writes a provenance manifest to `app/build/proot-runtime/provenance.json`.
+1. Reads package versions and pinned Termux keyring metadata from `runtime.lock.json`.
+2. Downloads the official Termux keyring files from the pinned `termux/termux-packages` source commit.
+3. Verifies each keyring file against its pinned Git blob object ID.
+4. Downloads the repository's `InRelease` file and verifies its OpenPGP signature with `gpgv` using only those pinned Termux keys.
+5. Extracts the clear-signed `Release` payload only after signature verification succeeds.
+6. Downloads the ARM64 `Packages` index and verifies its exact size and SHA-256 against the signed `Release` metadata.
+7. Selects the exact pinned package versions and reads their filenames, sizes and SHA-256 values from the authenticated index.
+8. Downloads the three packages and checks their size and SHA-256 before extracting them.
+9. Extracts the PRoot executable, its ARM64 loader and both runtime libraries.
+10. Makes the package's versioned talloc dependency resolvable under the Android native-library filename.
+11. Verifies all four extracted ELF files are AArch64.
+12. Copies the package-provided copyright notices into app assets.
+13. Writes a provenance manifest to `app/build/proot-runtime/provenance.json`.
 
-The package checksum is taken from the same official HTTPS repository index as the package. This detects transfer corruption and a package/index mismatch; it is not an independent signature verification of the repository metadata. Signed repository metadata verification remains a hardening task before public release.
+The Termux keyring source commit and each key file's Git blob object ID are pinned in `runtime.lock.json`. The authenticated `Release` file supplies the package-index digest, and that authenticated index supplies the package digests. This separates repository metadata authentication from transfer-integrity checks. The pinned keyring still requires routine review and rotation when Termux changes its signing keys.
 
 Generated native files go to:
 
@@ -73,6 +77,8 @@ The current implementation terminates the tracked PRoot process. It has not yet 
 
 ## Runtime checks
 
+The native bootstrap verifies the Termux repository signature and ARM64 package-index digest before reading package checksums.
+
 Before enabling terminal and package operations, BaseplateOS checks for:
 - `libproot.so`
 - `libproot-loader.so`
@@ -87,7 +93,7 @@ The command runner uses a clean host environment, sets the native loader paths, 
 The build pipeline checks the runtime package index and ELF architecture, and compiles Kotlin/JVM tests without packaging an APK. These checks do not replace physical-device testing.
 
 Still required:
-1. Verify package repository metadata signatures, not just package hashes from its HTTPS index.
+1. Review and rotate the pinned Termux keyring when upstream signing keys change.
 2. Validate PRoot process creation and loader execution on real ARM64 Android devices.
 3. Check the Debian bootstrap and basic commands on Android 13, 14 and 15.
 4. Run longer-lived processes and verify clean termination when BaseplateOS stops.
