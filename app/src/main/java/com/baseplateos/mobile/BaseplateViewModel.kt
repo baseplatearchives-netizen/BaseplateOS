@@ -54,17 +54,31 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refresh() {
+        if (_state.value.isPreparing || _state.value.isInstalling ||
+            _state.value.packageBusy || _state.value.terminalBusy || commandRunner.hasActiveProcess()
+        ) return
         viewModelScope.launch {
-            val status = withContext(Dispatchers.IO) { runtimeManager.prepareWorkspace() }
-            val memory = readMemory()
-            _state.update {
-                it.copy(
-                    runtime = status,
-                    totalMemoryBytes = memory.first,
-                    availableMemoryBytes = memory.second,
-                    appStorageAvailableBytes = status.availableBytes,
-                    error = null
-                )
+            _state.update { it.copy(isPreparing = true, error = null) }
+            try {
+                val status = withContext(Dispatchers.IO) { runtimeManager.prepareWorkspace() }
+                val memory = readMemory()
+                _state.update {
+                    it.copy(
+                        runtime = status,
+                        totalMemoryBytes = memory.first,
+                        availableMemoryBytes = memory.second,
+                        appStorageAvailableBytes = status.availableBytes,
+                        error = null
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(error = error.message ?: "Could not refresh BaseplateOS status.")
+                }
+            } finally {
+                _state.update { it.copy(isPreparing = false) }
             }
         }
     }
@@ -209,7 +223,9 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun executeTerminalCommand(command: String) {
-        if (_state.value.terminalBusy || _state.value.packageBusy) return
+        if (_state.value.terminalBusy || _state.value.packageBusy ||
+            _state.value.isPreparing || _state.value.isInstalling || commandRunner.hasActiveProcess()
+        ) return
         viewModelScope.launch {
             _state.update { it.copy(terminalBusy = true, error = null, terminalExitCode = null) }
             try {
