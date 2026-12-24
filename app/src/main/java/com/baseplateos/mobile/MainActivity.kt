@@ -15,15 +15,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Widgets
@@ -31,14 +34,22 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,13 +58,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.baseplateos.mobile.runtime.RootfsEntry
+import com.baseplateos.mobile.runtime.RootfsFileRepository
 import com.baseplateos.mobile.runtime.RuntimeManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Ink = Color(0xFF10131B)
 private val Panel = Color(0xFF1A2030)
 private val PanelRaised = Color(0xFF242D40)
 private val Accent = Color(0xFF9B8CFF)
 private val Muted = Color(0xFF9AA6BC)
+private val Good = Color(0xFF79D6C5)
+private val Warning = Color(0xFFFFC66D)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,7 +82,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Accent,
-                    secondary = Color(0xFF79D6C5),
+                    secondary = Good,
                     background = Ink,
                     surface = Panel,
                     onPrimary = Ink,
@@ -70,7 +90,9 @@ class MainActivity : ComponentActivity() {
                     onSurface = Color(0xFFF4F5FA)
                 )
             ) {
-                BaseplateHome()
+                val model: BaseplateViewModel = viewModel()
+                val state by model.state.collectAsStateWithLifecycle()
+                BaseplateApp(state = state, model = model)
             }
         }
     }
@@ -79,133 +101,374 @@ class MainActivity : ComponentActivity() {
 private data class DesktopApp(
     val title: String,
     val subtitle: String,
-    val icon: ImageVector
+    val icon: ImageVector,
+    val destination: String
+)
+
+private val desktopApps = listOf(
+    DesktopApp("Terminal", "Linux command line", Icons.Rounded.Terminal, "Terminal"),
+    DesktopApp("Files", "Browse Debian files", Icons.Rounded.Folder, "Files"),
+    DesktopApp("App Center", "Linux packages", Icons.Rounded.Apps, "App Center"),
+    DesktopApp("System", "Device and runtime", Icons.Rounded.Memory, "System"),
+    DesktopApp("Game Center", "Compatibility status", Icons.Rounded.Gamepad, "Game Center")
 )
 
 @Composable
-private fun BaseplateHome() {
-    val context = LocalContext.current
-    val runtime = remember(context) { RuntimeManager(context) }
-    val runtimeStatus = remember { mutableStateOf(runtime.status()) }
-    val selected = remember { mutableStateOf("Home") }
-    val apps = listOf(
-        DesktopApp("Terminal", "Linux command line", Icons.Rounded.Terminal),
-        DesktopApp("Files", "Linux and device files", Icons.Rounded.Folder),
-        DesktopApp("App Center", "Manage Linux apps", Icons.Rounded.Apps),
-        DesktopApp("System", "Runtime and resources", Icons.Rounded.Memory)
-    )
-
+private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
+    var screen by remember { mutableStateOf("Home") }
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 24.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 18.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("BASEPLATE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    Text("OS", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
-                }
-                Box(
-                    modifier = Modifier.background(PanelRaised, CircleShape).padding(horizontal = 14.dp, vertical = 9.dp)
-                ) {
-                    Text("ANDROID EDITION", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            Spacer(Modifier.height(25.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(26.dp),
-                colors = CardDefaults.cardColors(containerColor = Panel)
-            ) {
-                Column(Modifier.padding(20.dp)) {
-                    Text("Your Linux workspace", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.height(7.dp))
-                    Text(
-                        "A real Linux environment.\nDesigned for your phone.",
-                        color = Color.White,
-                        fontSize = 23.sp,
-                        lineHeight = 29.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    val ready = runtimeStatus.value.workspaceReady
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(9.dp).background(
-                                if (ready) Color(0xFF79D6C5) else Color(0xFFFFC66D),
-                                CircleShape
-                            )
-                        )
-                        Text(
-                            if (runtimeStatus.value.debianInstalled) "  Debian installed"
-                            else if (ready) "  Linux workspace prepared · Debian pending"
-                            else "  Linux workspace not prepared",
-                            color = if (ready) Color(0xFF9BE5D8) else Color(0xFFFFD89B),
-                            fontSize = 12.sp
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("BASEPLATE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Text("OS", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.size(12.dp))
                     Text(
-                        "BaseplateOS stores its future Linux environment in app-private storage. Preparing this workspace does not install Debian yet.",
+                        "ANDROID EDITION",
                         color = Muted,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.background(PanelRaised, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp)
                     )
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = { runtimeStatus.value = runtime.prepareWorkspace() },
-                        enabled = !ready,
-                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
-                    ) {
-                        Text(if (ready) "Workspace ready" else "Prepare Linux workspace", fontWeight = FontWeight.Bold)
-                    }
+                }
+                TextButton(onClick = { model.refresh() }) {
+                    Text("Refresh", color = Accent, fontSize = 12.sp)
                 }
             }
 
-            Spacer(Modifier.height(23.dp))
-            Text("WORKSPACE", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            Spacer(Modifier.height(14.dp))
+
+            when (screen) {
+                "Home" -> HomeScreen(state, model) { screen = it }
+                "Apps" -> AppsScreen { screen = it }
+                "System" -> SystemScreen(state)
+                "Files" -> FilesScreen(state)
+                "Terminal" -> StatusScreen(
+                    title = "Terminal",
+                    subtitle = "A real Linux shell will be enabled when the native PRoot runtime is integrated.",
+                    status = if (state.runtime?.prootAvailable == true && state.runtime?.debianInstalled == true)
+                        "Runtime detected; interactive terminal integration is pending validation."
+                    else "Unavailable: Debian and the compatible PRoot executable are both required.",
+                    icon = Icons.Rounded.Terminal
+                )
+                "App Center" -> StatusScreen(
+                    title = "App Center",
+                    subtitle = "The package browser will connect to Debian APT after the Linux command runtime is ready.",
+                    status = "No packages are being installed by this preview. The next step is a safe APT bridge.",
+                    icon = Icons.Rounded.Apps
+                )
+                "Game Center" -> StatusScreen(
+                    title = "Game Center",
+                    subtitle = "BaseplateOS will report real device and graphics capabilities before showing game compatibility.",
+                    status = "Linux userspace support does not automatically mean PC games, Roblox, x86 apps or GPU acceleration will work. Graphics bridge testing is still required.",
+                    icon = Icons.Rounded.Gamepad
+                )
+                else -> HomeScreen(state, model) { screen = it }
+            }
+
             Spacer(Modifier.height(12.dp))
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(apps) { app ->
-                    AppTile(app = app, onClick = { selected.value = app.title })
-                }
-            }
-
             Row(
-                modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(20.dp)).padding(8.dp),
+                modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(20.dp)).padding(7.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DockItem("Home", Icons.Rounded.Widgets, selected.value == "Home") { selected.value = "Home" }
-                DockItem("Apps", Icons.Rounded.Apps, selected.value == "Apps") { selected.value = "Apps" }
-                DockItem("System", Icons.Rounded.Memory, selected.value == "System") { selected.value = "System" }
+                DockItem("Home", Icons.Rounded.Widgets, screen == "Home") { screen = "Home" }
+                DockItem("Apps", Icons.Rounded.Apps, screen == "Apps") { screen = "Apps" }
+                DockItem("System", Icons.Rounded.Memory, screen == "System") { screen = "System" }
             }
         }
     }
 }
 
 @Composable
-private fun AppTile(app: DesktopApp, onClick: () -> Unit) {
+private fun HomeScreen(state: LauncherState, model: BaseplateViewModel, open: (String) -> Unit) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(25.dp),
+            colors = CardDefaults.cardColors(containerColor = Panel)
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Text("YOUR LINUX WORKSPACE", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    if (state.runtime?.debianInstalled == true) "Debian is ready."
+                    else "A Linux workspace for your phone.",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(12.dp))
+                StatusLine(
+                    good = state.runtime?.debianInstalled == true,
+                    text = when {
+                        state.runtime?.debianInstalled == true -> "Debian " + (state.runtime?.debianVersion ?: "") + " installed"
+                        state.runtime?.workspaceReady == true -> "Workspace prepared · Debian not installed"
+                        else -> "Linux workspace not prepared"
+                    }
+                )
+                Spacer(Modifier.height(12.dp))
+
+                when {
+                    state.isInstalling -> {
+                        LinearProgressIndicator(
+                            progress = { state.installProgress / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Accent,
+                            trackColor = PanelRaised
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            state.installPhase + " · " + state.installProgress + "%",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(state.installDetail, color = Muted, fontSize = 11.sp)
+                    }
+                    state.runtime?.debianInstalled == true -> {
+                        Text("Debian ARM64 root filesystem verified and installed in app-private storage.", color = Muted, fontSize = 12.sp)
+                    }
+                    else -> {
+                        Text(
+                            "Install the official Debian ARM64 userspace. This downloads verified image layers and keeps the current installation until the new one passes validation.",
+                            color = Muted,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = { model.installDebian() },
+                            enabled = !state.isPreparing,
+                            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
+                        ) {
+                            if (state.isPreparing) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Ink)
+                                Spacer(Modifier.size(8.dp))
+                            }
+                            Text("Install Debian ARM64", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                state.error?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text(it, color = Color(0xFFFF9B9B), fontSize = 12.sp)
+                }
+                state.notice?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = Good, fontSize = 12.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        Text("WORKSPACE", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        Spacer(Modifier.height(10.dp))
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(desktopApps) { app -> AppTile(app) { open(app.destination) } }
+        }
+    }
+}
+
+@Composable
+private fun AppsScreen(open: (String) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Text("Applications", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text("Tools included in the BaseplateOS workspace.", color = Muted, fontSize = 12.sp)
+        Spacer(Modifier.height(15.dp))
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(desktopApps) { app -> AppTile(app) { open(app.destination) } }
+        }
+    }
+}
+
+@Composable
+private fun SystemScreen(state: LauncherState) {
+    val total = formatBytes(state.totalMemoryBytes)
+    val available = formatBytes(state.availableMemoryBytes)
+    val storage = formatBytes(state.appStorageAvailableBytes)
+    val status = state.runtime
+    Column(Modifier.fillMaxSize()) {
+        Text("System", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text("Live information from the Android host and BaseplateOS workspace.", color = Muted, fontSize = 12.sp)
+        Spacer(Modifier.height(16.dp))
+        InfoCard("DEVICE MEMORY", "$available available / $total total")
+        InfoCard("FREE DEVICE STORAGE", storage)
+        InfoCard("LINUX DISTRIBUTION", if (status?.debianInstalled == true) "Debian " + (status.debianVersion ?: "installed") else "Not installed")
+        InfoCard("NATIVE RUNTIME", if (status?.prootAvailable == true) "PRoot executable detected" else "Not installed")
+        InfoCard("ROOTFS SIZE", formatBytes(status?.rootfsBytes ?: 0L))
+        InfoCard("WORKSPACE LOCATION", status?.storagePath ?: "Not prepared")
+        Text(
+            "The memory figure is reported by Android for the whole device, not a private BaseplateOS memory limit.",
+            color = Muted,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun FilesScreen(state: LauncherState) {
+    val context = LocalContext.current
+    val manager = remember(context) { RuntimeManager(context) }
+    val repository = remember(manager) { RootfsFileRepository(manager.rootfsDirectory) }
+    var path by remember { mutableStateOf("") }
+    var entries by remember { mutableStateOf<List<RootfsEntry>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(path, state.runtime?.debianInstalled) {
+        if (state.runtime?.debianInstalled == true) {
+            loading = true
+            val result = withContext(Dispatchers.IO) { runCatching { repository.list(path) } }
+            entries = result.getOrDefault(emptyList())
+            error = result.exceptionOrNull()?.message
+            loading = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (path.isNotEmpty()) {
+                OutlinedButton(onClick = {
+                    path = path.substringBeforeLast('/', "")
+                    preview = null
+                }) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Parent directory")
+                    Text(" Back")
+                }
+                Spacer(Modifier.size(8.dp))
+            }
+            Column {
+                Text("Linux Files", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(if (path.isBlank()) "/ (Debian root)" else "/$path", color = Muted, fontSize = 11.sp)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        if (state.runtime?.debianInstalled != true) {
+            Text("Install Debian before browsing its files.", color = Muted, fontSize = 13.sp)
+        } else if (loading) {
+            CircularProgressIndicator(color = Accent)
+        } else {
+            error?.let { Text(it, color = Color(0xFFFF9B9B), fontSize = 12.sp) }
+            preview?.let { (name, body) ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = Panel)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(name, color = Accent, fontWeight = FontWeight.Bold)
+                        Text(body, color = Color.White, fontSize = 11.sp, lineHeight = 16.sp)
+                        TextButton(onClick = { preview = null }) { Text("Close preview", color = Accent) }
+                    }
+                }
+            }
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(entries) { entry ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            if (entry.isDirectory) {
+                                path = entry.relativePath
+                                preview = null
+                            } else {
+                                scope.launch {
+                                    val content = withContext(Dispatchers.IO) {
+                                        runCatching { repository.readSmallTextFile(entry.relativePath) }
+                                    }
+                                    preview = entry.name to (content.getOrElse { it.message ?: "Preview unavailable." })
+                                }
+                            }
+                        }.padding(vertical = 10.dp, horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Apps,
+                            contentDescription = null,
+                            tint = if (entry.isDirectory) Accent else Muted
+                        )
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(entry.name, color = Color.White, fontSize = 13.sp)
+                            Text(if (entry.isDirectory) "Folder" else formatBytes(entry.sizeBytes), color = Muted, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusScreen(title: String, subtitle: String, status: String, icon: ImageVector) {
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = Accent, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.size(10.dp))
+            Text(title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(subtitle, color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        Spacer(Modifier.height(16.dp))
+        InfoCard("STATUS", status)
+    }
+}
+
+@Composable
+private fun InfoCard(title: String, value: String) {
     Card(
-        modifier = Modifier.fillMaxWidth().height(132.dp).clickable(onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        shape = RoundedCornerShape(17.dp),
         colors = CardDefaults.cardColors(containerColor = Panel)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Icon(app.icon, contentDescription = null, tint = Accent, modifier = Modifier.size(27.dp))
+        Column(Modifier.padding(14.dp)) {
+            Text(title, color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Spacer(Modifier.height(5.dp))
+            Text(value, color = Color.White, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun StatusLine(good: Boolean, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(if (good) Good else Warning, CircleShape))
+        Text("  $text", color = if (good) Good else Warning, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun AppTile(app: DesktopApp, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().height(118.dp).clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Panel)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Icon(app.icon, contentDescription = null, tint = Accent, modifier = Modifier.size(25.dp))
             Column {
-                Text(app.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text(app.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Text(app.subtitle, color = Muted, fontSize = 10.sp)
             }
         }
@@ -215,10 +478,16 @@ private fun AppTile(app: DesktopApp, onClick: () -> Unit) {
 @Composable
 private fun DockItem(title: String, icon: ImageVector, active: Boolean, onClick: () -> Unit) {
     Column(
-        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, contentDescription = title, tint = if (active) Accent else Muted)
         Text(title, color = if (active) Color.White else Muted, fontSize = 10.sp)
     }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes / (1024L * 1024L)
+    return if (mb >= 1024L) String.format("%.1f GB", mb / 1024.0) else "$mb MB"
 }
