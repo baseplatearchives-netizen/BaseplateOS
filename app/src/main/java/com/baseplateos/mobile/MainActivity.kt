@@ -126,7 +126,7 @@ private fun BaseplateHome() {
                     Text("Your Linux workspace", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(7.dp))
                     Text(
-                        "A real Linux environment.\\nDesigned for your phone.",
+                        "A real Linux environment.\nDesigned for your phone.",
                         color = Color.White,
                         fontSize = 23.sp,
                         lineHeight = 29.sp,
