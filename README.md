@@ -65,7 +65,7 @@ Linux work is not intended to run as an always-on background service. The runtim
 
 ## Verification and limitations
 
-GitHub Actions retrieves the pinned Termux ARM64 runtime packages, checks their published size and SHA-256 values, verifies ELF architecture, compiles Kotlin and runs JVM tests. Those checks do not replace testing on the target phone.
+GitHub Actions retrieves the pinned Termux ARM64 runtime packages, verifies the pinned Termux keyring objects and signed repository metadata, checks package sizes and SHA-256 values, verifies ELF architecture, compiles Kotlin and runs JVM tests. Those checks do not replace testing on the target phone.
 
 A Debian ARM64 filesystem and PRoot do not automatically provide desktop graphics, x86 compatibility, GPU acceleration, Roblox compatibility or PC game support. Those require independent display, input, graphics and compatibility layers, followed by device-specific testing.
 
