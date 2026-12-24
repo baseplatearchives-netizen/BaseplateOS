@@ -14,10 +14,21 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildFeatures {
         compose = true
+    }
+
+    // PRoot is an Android-native executable stored in jniLibs. Keep native
+    // files extracted in nativeLibraryDir so ProcessBuilder can execute it.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     compileOptions {
