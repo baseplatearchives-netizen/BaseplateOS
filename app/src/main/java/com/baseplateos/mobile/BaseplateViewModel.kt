@@ -18,7 +18,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class PackageSearchItem(val name: String, val description: String)\n\ndata class LauncherState(
+data class PackageSearchItem(
+    val name: String,
+    val description: String
+)
+
+data class LauncherState(
     val runtime: RuntimeManager.Status? = null,
     val isPreparing: Boolean = false,
     val isInstalling: Boolean = false,
@@ -30,9 +35,13 @@ data class PackageSearchItem(val name: String, val description: String)\n\ndata 
     val totalMemoryBytes: Long = 0L,
     val availableMemoryBytes: Long = 0L,
     val appStorageAvailableBytes: Long = 0L,
-    val terminalOutput: String = "BaseplateOS console\\nLinux command execution requires the native PRoot runtime.",
+    val terminalOutput: String = "BaseplateOS console\nLinux command execution requires the native PRoot runtime.",
     val terminalBusy: Boolean = false,
-    val terminalExitCode: Int? = null,\n    val packageBusy: Boolean = false,\n    val packageItems: List<PackageSearchItem> = emptyList(),\n    val packageOutput: String = ""\n)
+    val terminalExitCode: Int? = null,
+    val packageBusy: Boolean = false,
+    val packageItems: List<PackageSearchItem> = emptyList(),
+    val packageOutput: String = ""
+)
 
 class BaseplateViewModel(application: Application) : AndroidViewModel(application) {
     private val runtimeManager = RuntimeManager(application)
@@ -72,6 +81,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                         notice = "BaseplateOS workspace prepared."
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 _state.update { it.copy(error = error.message ?: "Could not prepare the workspace.") }
             } finally {
@@ -134,10 +145,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun clearMessages() {
-        _state.update { it.copy(error = null, notice = null) }
-    }
-\n    fun searchPackages(query: String) {
+    fun searchPackages(query: String) {
         runPackageOperation("Searching Debian packages") { it.search(query) }
     }
 
@@ -157,7 +165,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         label: String,
         operation: (DebianPackageManager) -> ProotCommandRunner.Result
     ) {
-        if (_state.value.packageBusy) return
+        if (_state.value.packageBusy || _state.value.terminalBusy) return
         viewModelScope.launch {
             _state.update { it.copy(packageBusy = true, packageOutput = label + "...", error = null) }
             try {
@@ -174,11 +182,12 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 _state.update {
                     it.copy(
                         packageItems = if (label.startsWith("Searching")) parsed else it.packageItems,
-                        packageOutput = result.output +
-                            "\\nExit code: " + result.exitCode +
-                            if (result.timedOut) "\\nOperation timed out." else ""
+                        packageOutput = result.output + "\nExit code: " + result.exitCode +
+                            (if (result.timedOut) "\nOperation timed out." else "")
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 _state.update {
                     it.copy(packageOutput = "Error: " + (error.message ?: "Package operation failed."))
@@ -189,26 +198,27 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-
     fun executeTerminalCommand(command: String) {
-        if (_state.value.terminalBusy) return
+        if (_state.value.terminalBusy || _state.value.packageBusy) return
         viewModelScope.launch {
             _state.update { it.copy(terminalBusy = true, error = null, terminalExitCode = null) }
             try {
                 val result = withContext(Dispatchers.IO) {
                     ProotCommandRunner(runtimeManager).execute(command)
                 }
-                val suffix = if (result.timedOut) "\\n[Command timed out]" else "\\n[Exit code: " + result.exitCode + "]"
+                val suffix = if (result.timedOut) "\n[Command timed out]" else "\n[Exit code: " + result.exitCode + "]"
                 _state.update {
-                    val combined = it.terminalOutput + "\\n$ " + command + "\\n" + result.output + suffix
+                    val combined = it.terminalOutput + "\n$ " + command + "\n" + result.output + suffix
                     it.copy(
                         terminalOutput = combined.takeLast(64 * 1024),
                         terminalExitCode = result.exitCode
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 _state.update {
-                    it.copy(terminalOutput = (it.terminalOutput + "\\n$ " + command + "\\nError: " +
+                    it.copy(terminalOutput = (it.terminalOutput + "\n$ " + command + "\nError: " +
                         (error.message ?: "Command failed.")).takeLast(64 * 1024))
                 }
             } finally {
@@ -220,12 +230,11 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     fun clearTerminal() {
         _state.update {
             it.copy(
-                terminalOutput = "BaseplateOS console\\nLinux command execution requires the native PRoot runtime.",
+                terminalOutput = "BaseplateOS console\nLinux command execution requires the native PRoot runtime.",
                 terminalExitCode = null
             )
         }
     }
-
 
     private fun readMemory(): Pair<Long, Long> {
         val activityManager = getApplication<Application>()
