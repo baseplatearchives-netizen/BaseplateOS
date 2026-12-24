@@ -24,7 +24,7 @@ The Termux PRoot package recipe identifies the PRoot fork, its Android-specific 
 
 ## Reproducible preparation
 
-Run on a Linux development machine or CI runner with Bash, curl, Python 3, dpkg-deb, readelf, patchelf, xz and sha256sum:
+Run on a Linux development machine or CI runner with Bash, curl, Python 3, dpkg-deb, readelf, patchelf, gpgv, xz and sha256sum:
 
 ```bash
 bash scripts/proot/fetch-termux-engine.sh
