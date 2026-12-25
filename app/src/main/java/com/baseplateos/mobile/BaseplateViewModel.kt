@@ -3,6 +3,8 @@ package com.baseplateos.mobile
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.system.Os
+import android.system.OsConstants
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.baseplateos.mobile.runtime.DebianPackageManager
@@ -302,11 +304,29 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         session.write(bytes, 0, bytes.size)
     }
 
+    /**
+     * TerminalSession launches its PTY child in a new session (setsid). Signal
+     * the whole process group first so foreground guest jobs are not left
+     * behind when BaseplateOS closes the terminal. Fall back to the library's
+     * own PID cleanup if the group is already gone or cannot be signalled.
+     */
+    private fun terminateInteractiveSession(session: TerminalSession) {
+        val pid = session.pid
+        val groupStopped = if (pid > 1) {
+            runCatching {
+                Os.kill(-pid, OsConstants.SIGKILL)
+                true
+            }.getOrDefault(false)
+        } else false
+
+        if (!groupStopped) session.finishIfRunning()
+    }
+
     fun restartInteractiveTerminal() {
         val session = interactiveSession
         if (session?.isRunning == true) {
             restartAfterSessionExit = true
-            session.finishIfRunning()
+            terminateInteractiveSession(session)
             _state.update { it.copy(notice = "Stopping the previous shell before restart...") }
             return
         }
@@ -514,7 +534,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         commandRunner.cancelActive()
-        interactiveSession?.finishIfRunning()
+        interactiveSession?.let(::terminateInteractiveSession)
         interactiveSession = null
         terminalClient = null
         super.onCleared()
