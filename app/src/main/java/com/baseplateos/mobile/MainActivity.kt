@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -579,12 +580,15 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
 @Composable
 private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
     var query by remember { mutableStateOf("") }
+    var showInstalled by remember { mutableStateOf(false) }
+    var pendingRemoval by remember { mutableStateOf<PackageSearchItem?>(null) }
     val runtimeReady = state.runtime?.debianInstalled == true && state.runtime?.prootAvailable == true
+    val visiblePackages = if (showInstalled) state.installedPackageItems else state.packageItems
 
     Column(Modifier.fillMaxSize()) {
         Text("App Center", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-        Text("Manage packages from the Debian repositories.", color = Muted, fontSize = 12.sp)
-        Spacer(Modifier.height(12.dp))
+        Text("Install and manage packages in the Debian userspace.", color = Muted, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
 
         if (!runtimeReady) {
             InfoCard(
@@ -593,39 +597,64 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
                     "Install Debian ARM64 before using the package manager."
                 } else {
                     "Missing native files: " + state.runtime?.missingNativeFiles.orEmpty().joinToString() +
-                        ". APT stays disabled until PRoot and its libraries are packaged and verified."
+                        ". APT stays disabled until the ARM64 runtime is available."
                 }
             )
         }
 
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it.take(80) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("Search packages") },
-            enabled = runtimeReady && !state.packageBusy
-        )
-        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { model.searchPackages(query) },
-                enabled = runtimeReady && query.isNotBlank() && !state.packageBusy,
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
-            ) {
-                Text("Search")
-            }
-            if (state.packageBusy) {
-                OutlinedButton(onClick = { model.cancelLinuxOperation() }) {
-                    Text("Cancel")
-                }
+            if (showInstalled) {
+                Button(
+                    onClick = { showInstalled = false },
+                    enabled = !state.packageBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
+                ) { Text("Browse") }
+                OutlinedButton(
+                    onClick = { model.loadInstalledPackages() },
+                    enabled = runtimeReady && !state.packageBusy
+                ) { Text("Refresh list") }
             } else {
+                Button(
+                    onClick = { showInstalled = true; model.loadInstalledPackages() },
+                    enabled = runtimeReady && !state.packageBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
+                ) { Text("Installed") }
                 OutlinedButton(
                     onClick = { model.updatePackageIndex() },
-                    enabled = runtimeReady
+                    enabled = runtimeReady && !state.packageBusy
+                ) { Text("Update APT") }
+            }
+        }
+
+        if (!showInstalled) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it.take(80) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Search Debian packages") },
+                enabled = runtimeReady && !state.packageBusy
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { model.searchPackages(query) },
+                    enabled = runtimeReady && query.isNotBlank() && !state.packageBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
                 ) {
-                    Text("Update APT index")
+                    Text("Search")
                 }
+                if (state.packageBusy) {
+                    OutlinedButton(onClick = { model.cancelLinuxOperation() }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        } else if (state.packageBusy) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { model.cancelLinuxOperation() }) {
+                Text("Cancel")
             }
         }
 
@@ -656,10 +685,16 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
         }
 
         Spacer(Modifier.height(10.dp))
-        Text("SEARCH RESULTS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        Text(
+            if (showInstalled) "INSTALLED PACKAGES" else "SEARCH RESULTS",
+            color = Muted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.2.sp
+        )
         Spacer(Modifier.height(6.dp))
         LazyColumn(modifier = Modifier.weight(1f)) {
-            items(state.packageItems) { item ->
+            items(visiblePackages) { item ->
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     shape = RoundedCornerShape(15.dp),
@@ -675,18 +710,24 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
                             Text(item.description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
                         }
                         TextButton(
-                            onClick = { model.installPackage(item.name) },
+                            onClick = {
+                                if (showInstalled) pendingRemoval = item else model.installPackage(item.name)
+                            },
                             enabled = runtimeReady && !state.packageBusy
                         ) {
-                            Text("Install", color = Accent)
+                            Text(if (showInstalled) "Remove" else "Install", color = if (showInstalled) Warning else Accent)
                         }
                     }
                 }
             }
-            if (state.packageItems.isEmpty()) {
+            if (visiblePackages.isEmpty()) {
                 item {
                     Text(
-                        "Search Debian's package index to see available software.",
+                        when {
+                            !runtimeReady -> "The Debian package database is not available yet."
+                            showInstalled -> "No installed packages are listed. Refresh to query dpkg."
+                            else -> "Search Debian's package index to see available software."
+                        },
                         color = Muted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(vertical = 12.dp)
@@ -694,6 +735,27 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
                 }
             }
         }
+    }
+
+    pendingRemoval?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoval = null },
+            title = { Text("Remove " + item.name + "?") },
+            text = {
+                Text("This asks Debian APT to remove the selected package. Other packages that depend on it may be affected.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        model.removePackage(item.name)
+                        pendingRemoval = null
+                    }
+                ) { Text("Remove", color = Warning) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoval = null }) { Text("Keep package") }
+            }
+        )
     }
 }
 
