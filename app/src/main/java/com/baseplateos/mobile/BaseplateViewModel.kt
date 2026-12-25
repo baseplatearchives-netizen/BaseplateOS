@@ -229,7 +229,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         val client = BaseplateTerminalClient(
             onSessionFinished = { finished, exitCode ->
                 if (interactiveSession === finished) {
-                    if (restartAfterSessionExit) {
+                    val shouldRestart = restartAfterSessionExit
+                    if (shouldRestart) {
                         restartAfterSessionExit = false
                         interactiveSession = null
                         terminalClient = null
@@ -238,15 +239,13 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                         it.copy(
                             terminalBusy = false,
                             terminalExitCode = exitCode,
-                            notice = if (restartAfterSessionExit) {
-                                "Restarting the Debian shell..."
+                            terminalGeneration = if (shouldRestart) it.terminalGeneration + 1 else it.terminalGeneration,
+                            notice = if (shouldRestart) {
+                                "Previous shell stopped. Starting a fresh Debian shell..."
                             } else {
                                 "Debian shell closed (exit $exitCode)."
                             }
                         )
-                    }
-                    if (_state.value.terminalGeneration > 0 && restartAfterSessionExit) {
-                        _state.update { it.copy(terminalGeneration = it.terminalGeneration + 1) }
                     }
                 }
             },
@@ -264,7 +263,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             1_500,
             client
         )
-        interactiveClient = client
+        terminalClient = client
         interactiveSession = session
         _state.update {
             it.copy(
