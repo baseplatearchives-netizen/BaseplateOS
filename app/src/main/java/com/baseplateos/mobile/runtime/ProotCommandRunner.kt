@@ -1,6 +1,7 @@
 package com.baseplateos.mobile.runtime
 
 import java.io.ByteArrayOutputStream
+import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
 /**
@@ -23,7 +24,11 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
     /** Requests termination of the currently tracked PRoot process. */
     fun cancelActive(): Boolean = sessions.cancelActive()
 
-    fun execute(command: String, timeoutMs: Long = DEFAULT_TIMEOUT_MS): Result {
+    fun execute(
+        command: String,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        onOutput: ((String) -> Unit)? = null
+    ): Result {
         require(command.isNotBlank()) { "Enter a command first." }
         require(command.length <= MAX_COMMAND_LENGTH) { "Command is too long." }
         require(timeoutMs in 1_000L..MAX_TIMEOUT_MS) { "Invalid command timeout." }
@@ -92,16 +97,19 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
             startedProcess.outputStream.close()
 
             val outputReader = Thread {
-                startedProcess.inputStream.use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                InputStreamReader(startedProcess.inputStream, Charsets.UTF_8).use { input ->
+                    val buffer = CharArray(2_048)
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
+                        val chunk = String(buffer, 0, count)
+                        val encoded = chunk.toByteArray(Charsets.UTF_8)
                         synchronized(output) {
                             val remaining = MAX_OUTPUT_BYTES - output.size()
-                            if (remaining > 0) output.write(buffer, 0, minOf(count, remaining))
-                            if (count > remaining) truncated[0] = true
+                            if (remaining > 0) output.write(encoded, 0, minOf(encoded.size, remaining))
+                            if (encoded.size > remaining) truncated[0] = true
                         }
+                        runCatching { onOutput?.invoke(chunk) }
                     }
                 }
             }.apply {
