@@ -59,4 +59,35 @@ class RootfsFileRepositoryTest {
 
         assertEquals("ID=debian", preview)
     }
+    @Test
+    fun rejectsTextPreviewOutsideRootfs() {
+        File(outside, "secret.txt").writeText("outside")
+        val error = runCatching {
+            RootfsFileRepository(root).readSmallTextFile("../${outside.name}/secret.txt")
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+    }
+
+    @Test
+    fun rejectsTextPreviewLargerThanLimit() {
+        File(root, "large.txt").writeText("x".repeat(1_024))
+        val error = runCatching {
+            RootfsFileRepository(root).readSmallTextFile("large.txt", maxBytes = 100)
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+    }
+
+    @Test
+    fun rejectsFileSymlinkThatLeavesRootfs() {
+        File(outside, "secret.txt").writeText("outside")
+        Files.createSymbolicLink(File(root, "escape.txt").toPath(), File(outside, "secret.txt").toPath())
+        val error = runCatching {
+            RootfsFileRepository(root).readSmallTextFile("escape.txt")
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+    }
+
 }
