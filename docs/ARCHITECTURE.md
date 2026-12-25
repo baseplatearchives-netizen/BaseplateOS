@@ -8,15 +8,16 @@ The current build does not replace Android, modify the boot image, request root,
 
 ## Layers
 
-1. **BaseplateOS system shell** — Kotlin + Jetpack Compose; touch-first Home, Apps, Files, System, Terminal, App Center and Game Center surfaces.
+1. **BaseplateOS system shell** — Kotlin + Jetpack Compose; touch-first Home, Apps, Files, System, Terminal, App Center and Game Center.
 2. **Runtime manager** — app-private storage, installation state, rootfs size, host resource information and native runtime availability.
 3. **Linux userspace** — official Debian stable-slim ARM64 OCI image.
-4. **Image installer** — OCI registry authentication, ARM64 manifest selection, digest verification, tar extraction, whiteout handling and staged rootfs activation.
-5. **Native execution layer** — Termux-maintained PRoot, its unbundled loader, talloc and Android shared-memory library; prepared from pinned official Termux packages.
-6. **Process supervision** — a shared, single-operation process slot for Terminal and package actions, with a user-visible cancellation request, bounded output and execution timeout.
-7. **Package layer** — APT update, search, install and remove facade.
-8. **Display bridge** — a separate display server and input bridge for graphical Linux applications. This remains future work.
-9. **Compatibility layer** — device-specific testing for graphical apps and games. This remains future work.
+4. **Image installer** — OCI registry authentication, ARM64 manifest selection, digest verification, guarded tar extraction, whiteout handling and staged rootfs activation.
+5. **Native execution layer** — Termux-maintained PRoot, its unbundled loader, talloc and Android shared-memory library, prepared from pinned official Termux packages.
+6. **Non-interactive command supervisor** — a process lease for the single active command, bounded output, maximum duration, live output callbacks and cancellation.
+7. **Interactive terminal** — Termux's Apache-2.0-exception terminal-view / terminal-emulator modules. A PTY child is created by the native helper, the shell runs inside PRoot, and the terminal view renders ANSI output and routes Android keyboard input.
+8. **Package layer** — APT update, search, install, remove and installed-package inventory; operation output is streamed into the App Center.
+9. **Display bridge** — an embedded Wayland compositor and Android Surface/input bridge for graphical Linux applications. This remains future work; see [Graphical Desktop Engineering Plan](GRAPHICS_DESKTOP.md).
+10. **Compatibility layer** — device-specific testing for graphical apps and games. This remains future work.
 
 ## Runtime storage
 
@@ -35,9 +36,10 @@ ApplicationInfo.nativeLibraryDir/
   libproot-loader.so
   libtalloc.so
   libandroid-shmem.so
+  libtermux.so             Provided by the terminal-emulator AAR
 ```
 
-Modern Android storage can be mounted without executable permission. Native execution files are therefore packaged as native libraries and executed from Android's extracted native-library directory, not from ordinary writable app data.
+Modern Android storage can be mounted without executable permission. Native execution files are therefore packaged as native libraries and executed from Android's extracted native-library directory, not from ordinary writable app data. The terminal library's native PTY helper is separately packaged by its AAR dependency.
 
 See [Native Runtime Integration](NATIVE_RUNTIME.md).
 
@@ -53,63 +55,60 @@ See [Native Runtime Integration](NATIVE_RUNTIME.md).
 - Preserve the previous rootfs during replacement and restore it if activation fails.
 - Keep the runtime in app-private storage; do not request Android root access.
 
-## Native runtime
+## Native runtime supply chain
 
 The pinned ARM64 runtime packages are declared in `scripts/proot/runtime.lock.json`. The preparation script:
-- Downloads the official Termux keyring files from a pinned Termux package-source commit and verifies each Git blob object ID.
+- Downloads official Termux keyring files from a pinned source commit and verifies their Git blob object IDs.
 - Verifies the signed Termux `InRelease` document with `gpgv` using only those pinned public keys.
-- Verifies the ARM64 `Packages` index size and SHA-256 against the verified `Release` payload.
-- Downloads the pinned package versions and checks each archive size and SHA-256 against the now-authenticated package index.
+- Verifies the ARM64 package index size and SHA-256 against the authenticated `Release` payload.
+- Downloads the pinned package versions and verifies each archive size and SHA-256 against the authenticated package index.
 - Extracts PRoot, its external ELF loader, talloc and Android shared-memory support.
 - Verifies each extracted ELF file is AArch64.
-- Prepares the runtime under `app/src/main/jniLibs/arm64-v8a/` for Android native-library extraction.
-- Writes a provenance manifest into the build directory.
+- Prepares the runtime under `app/src/main/jniLibs/arm64-v8a/`.
+- Writes a provenance manifest to the build directory.
 
-Generated native binaries are intentionally not committed to Git. Repository metadata is authenticated through the pinned Termux public keyring and the signed `InRelease` document; the authenticated `Release` payload supplies the package-index digest, and the authenticated package index supplies each package digest. The pinned keyring still needs review and rotation when Termux changes its signing keys.
+The keyring source commit and each key-file Git blob object ID are pinned in the project. The keyring still requires review and rotation when Termux changes signing keys.
 
 ## Process lifecycle and concurrency
 
-- Terminal and App Center share one `ProotCommandRunner`; a second Linux operation is rejected while a first operation owns the process slot.
-- A process lease is reserved before `ProcessBuilder.start()`, so a cancellation request made during process creation is not silently lost.
-- The UI can request cancellation for the tracked PRoot process.
-- Output is capped at 128 KiB per command, command input is bounded, and command execution has a bounded timeout.
-- The ViewModel requests cancellation of the tracked process when it is cleared.
-- This is not a process-group supervisor yet. Killing the tracked PRoot process does not establish that every possible descendant has exited on every Android build; that needs physical-device validation and a stronger session/process-group implementation.
-- BaseplateOS cannot terminate arbitrary Android applications from its sandbox.
+- App Center operations and non-interactive Terminal commands share one `ProotCommandRunner` with a process lease.
+- The process lease is reserved before `ProcessBuilder.start()`, so cancellation during process creation is not silently lost.
+- Captured command output is capped at 128 KiB; command input and execution duration are bounded.
+- A live output callback lets APT progress appear before the operation exits.
+- The interactive terminal is a separate long-lived PTY session. It is owned by the ViewModel and can remain active while the user changes BaseplateOS sections.
+- The PTY helper creates a new session for the child shell. Stop requests signal its process group, then fall back to the terminal library's own PID cleanup.
+- This does not prove that every descendant has exited on every Android build. A guest program that calls `setsid()` can leave the PTY process group, and physical-device cleanup tests remain required.
+- BaseplateOS cannot terminate arbitrary Android applications from its app sandbox.
 
 ## Performance targets
 
 - ARM64 first.
 - Avoid background services when the Linux workspace is stopped.
-- Keep only one foreground PRoot command active.
-- Stop the tracked PRoot process when cancellation is requested.
-- Keep the Compose shell lightweight and defer expensive UI work.
-- Display measured memory and storage rather than invented quotas.
-- Do not promise higher performance until measured on physical devices.
+- Keep one managed Linux foreground operation active.
+- Keep Compose rendering lightweight and defer expensive work.
+- Use bounded output and explicit cancellation for package and command operations.
+- Display measured host memory and storage rather than invented quotas.
+- Do not promise better performance until measured on physical devices.
 
 ## Feature status
 
 - [x] BaseplateOS system shell and Android-first application foundation.
-- [x] Home, Apps, Files, System, Terminal, App Center and Game Center surfaces.
+- [x] Home, Apps, Files, System, Terminal, App Center and Game Center.
 - [x] App-private runtime workspace manager.
-- [x] Debian ARM64 OCI installer implementation.
-- [x] Registry metadata and image layer digest verification.
-- [x] Staged rootfs extraction, whiteouts and activation rollback.
+- [x] Debian ARM64 OCI installer, digest verification, whiteouts and activation recovery.
 - [x] Read-only rootfs browser with path containment checks.
-- [x] Pinned native PRoot package preparation script.
-- [x] Bounded command runner and APT package facade.
-- [x] Shared PRoot process slot and cancellation UI.
-- [x] JVM tests for rootfs browser isolation and process-session management.
-- [ ] Independently verify signed Termux repository metadata.
-- [ ] Validate Debian installation on physical ARM64 Android devices.
-- [ ] Validate native PRoot startup and commands on physical devices.
-- [ ] Confirm descendant process cleanup on Android 13, 14 and 15 devices.
-- [ ] Implement a real PTY for interactive shells, readline and full-screen terminal programs.
-- [ ] Add package transaction progress, cancellation and recovery at the APT layer.
-- [ ] Implement a graphical desktop bridge and touch/keyboard input.
-- [ ] Test GPU and game compatibility per device.
-- [ ] Research a bootable independent BaseplateOS platform as a separate engineering target.
+- [x] Pinned PRoot preparation and signed Termux repository metadata verification.
+- [x] Bounded non-interactive command runner and shared process lease.
+- [x] Interactive PTY terminal and terminal emulation integrated into the app.
+- [x] APT live output, package search, installed inventory and confirmed removal.
+- [x] Stop action for the tracked command and PTY process group.
+- [ ] Validate Debian installation and PRoot execution on physical ARM64 Android devices.
+- [ ] Verify PTY keyboard, resize, terminal signals and process cleanup on Android 15/OEM firmware.
+- [ ] Test package install/remove/recovery on the device.
+- [ ] Implement an embedded Wayland display bridge and touch/keyboard/mouse input.
+- [ ] Test GPU and graphical application compatibility per device.
+- [ ] Research a bootable independent BaseplateOS target as a separate engineering project.
 
 ## Honest compatibility boundary
 
-A Debian ARM64 userspace can run many command-line Linux programs only with a working Android-compatible PRoot engine. It does not automatically provide desktop graphics, x86 compatibility, GPU acceleration, or support for PC games. Each additional layer requires its own implementation and device testing.
+A Debian ARM64 userspace and PRoot can run command-line Linux software only when the Android-compatible runtime works on the device. A PTY adds interactive input/output and terminal emulation, but it does not provide a graphical desktop or GPU acceleration. Those require a separate compositor, display/input bridge and hardware-specific validation.
