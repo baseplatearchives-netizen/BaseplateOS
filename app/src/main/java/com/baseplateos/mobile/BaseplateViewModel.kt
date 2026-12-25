@@ -889,18 +889,32 @@ set -eu
 umask 077
 export DISPLAY=:1
 export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
-mkdir -p "$XDG_RUNTIME_DIR" /tmp/.X11-unix
-chmod 700 "$XDG_RUNTIME_DIR"
+mkdir -p "${'$'}XDG_RUNTIME_DIR" /tmp/.X11-unix
+chmod 700 "${'$'}XDG_RUNTIME_DIR"
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 
 PASSWORD_FILE=/tmp/baseplate-vnc.passwd
-if [ -z "$BASEPLATE_VNC_PASSWORD" ]; then
+XVNC_PID=
+LXQT_PID=
+WEBSOCKIFY_PID=
+cleanup() {
+    if [ -n "${'$'}WEBSOCKIFY_PID" ]; then kill -TERM "${'$'}WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}XVNC_PID" ]; then kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}WEBSOCKIFY_PID" ]; then wait "${'$'}WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}LXQT_PID" ]; then wait "${'$'}LXQT_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}XVNC_PID" ]; then wait "${'$'}XVNC_PID" 2>/dev/null || true; fi
+    rm -f "${'$'}PASSWORD_FILE"
+}
+trap cleanup EXIT INT TERM
+
+if [ -z "${'$'}{BASEPLATE_VNC_PASSWORD-}" ]; then
     echo "A temporary VNC password was not provided."
     exit 2
 fi
-printf '%s\n' "$BASEPLATE_VNC_PASSWORD" | tigervncpasswd -f > "$PASSWORD_FILE"
+printf '%s\n' "${'$'}BASEPLATE_VNC_PASSWORD" | tigervncpasswd -f > "${'$'}PASSWORD_FILE"
 unset BASEPLATE_VNC_PASSWORD
-chmod 600 "$PASSWORD_FILE"
+chmod 600 "${'$'}PASSWORD_FILE"
 
 if ! command -v Xtigervnc >/dev/null 2>&1; then
     echo "TigerVNC server binary (Xtigervnc) is missing."
@@ -911,29 +925,17 @@ if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 
     exit 127
 fi
 
-Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "$PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
-XVNC_PID=$!
-LXQT_PID=
-WEBSOCKIFY_PID=
-cleanup() {
-    if [ -n "$WEBSOCKIFY_PID" ]; then kill -TERM "$WEBSOCKIFY_PID" 2>/dev/null || true; fi
-    if [ -n "$LXQT_PID" ]; then kill -TERM "$LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "$XVNC_PID" 2>/dev/null || true
-    if [ -n "$WEBSOCKIFY_PID" ]; then wait "$WEBSOCKIFY_PID" 2>/dev/null || true; fi
-    if [ -n "$LXQT_PID" ]; then wait "$LXQT_PID" 2>/dev/null || true; fi
-    wait "$XVNC_PID" 2>/dev/null || true
-    rm -f "$PASSWORD_FILE"
-}
-trap cleanup EXIT INT TERM
+Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'$'}PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
+XVNC_PID=${'$'}!
 
 attempt=0
-while [ "$attempt" -lt 40 ]; do
-    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
         cat /tmp/baseplate-xvnc.log
         exit 1
     fi
     if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=$((attempt + 1))
+    attempt=${'$'}((attempt + 1))
     sleep 0.25
 done
 if [ ! -S /tmp/.X11-unix/X1 ]; then
@@ -943,29 +945,41 @@ if [ ! -S /tmp/.X11-unix/X1 ]; then
 fi
 
 dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=$!
+LXQT_PID=${'$'}!
 sleep 2
-if ! kill -0 "$LXQT_PID" 2>/dev/null; then
+if ! kill -0 "${'$'}LXQT_PID" 2>/dev/null; then
     echo "LXQt exited during startup."
     cat /tmp/baseplate-lxqt.log
     exit 1
 fi
 
 websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
-WEBSOCKIFY_PID=$!
+WEBSOCKIFY_PID=${'$'}!
 attempt=0
-while [ "$attempt" -lt 40 ]; do
-    if ! kill -0 "$WEBSOCKIFY_PID" 2>/dev/null; then
+WEB_READY=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; then
         echo "The noVNC web server failed to start."
         cat /tmp/baseplate-websockify.log
         exit 1
     fi
-    attempt=$((attempt + 1))
+    if /bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/5901' 2>/dev/null &&
+       /bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/6080' 2>/dev/null; then
+        WEB_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
     sleep 0.25
 done
+if [ "${'$'}WEB_READY" -ne 1 ]; then
+    echo "The VNC and noVNC ports did not become ready."
+    cat /tmp/baseplate-xvnc.log
+    cat /tmp/baseplate-websockify.log
+    exit 1
+fi
 
 printf '\033]0;BASEPLATE_DESKTOP_READY\007'
-wait "$WEBSOCKIFY_PID"
+wait "${'$'}WEBSOCKIFY_PID"
         """.trimIndent()
     }
 
