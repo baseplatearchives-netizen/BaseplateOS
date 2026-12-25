@@ -196,6 +196,31 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
                 val result = installer.install()
+
+                // A valid Debian rootfs and present native files do not prove
+                // that this Android kernel can execute a guest process through PRoot.
+                // Smoke-test the actual ARM64 shell before reporting Linux as ready.
+                val activationCheck = withContext(Dispatchers.IO) {
+                    commandRunner.execute(
+                        "printf 'BASEPLATE_PROOT_OK\\n'; test -x /bin/sh && /bin/sh -c 'exit 0'",
+                        timeoutMs = 20_000L
+                    )
+                }
+                if (activationCheck.cancelled) {
+                    throw CancellationException("Linux activation check was cancelled.")
+                }
+                if (activationCheck.timedOut || activationCheck.exitCode != 0 ||
+                    !activationCheck.output.contains("BASEPLATE_PROOT_OK")
+                ) {
+                    val detail = activationCheck.output.trim().takeLast(600)
+                        .ifBlank { "PRoot did not return the expected shell test output." }
+                    throw IllegalStateException(
+                        "Debian files were installed, but Android could not activate the Linux shell through PRoot " +
+                            "(exit " + activationCheck.exitCode +
+                            (if (activationCheck.timedOut) ", timed out" else "") + "). " + detail
+                    )
+                }
+
                 installedSuccessfully = true
                 val status = withContext(Dispatchers.IO) { runtimeManager.status() }
                 _state.update {
