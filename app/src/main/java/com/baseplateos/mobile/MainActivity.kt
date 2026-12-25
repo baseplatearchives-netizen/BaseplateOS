@@ -1,6 +1,10 @@
 package com.baseplateos.mobile
 
 import android.os.Bundle
+import android.app.Activity
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -128,7 +132,21 @@ private val desktopApps = listOf(
 
 @Composable
 private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
+    val context = LocalContext.current
+    val activity = context as? Activity
     var screen by remember { mutableStateOf("Home") }
+
+    DisposableEffect(screen, activity) {
+        val previousOrientation = activity?.requestedOrientation
+        activity?.requestedOrientation = if (screen == "Terminal" || screen == "Desktop") {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        onDispose {
+            if (previousOrientation != null) activity?.requestedOrientation = previousOrientation
+        }
+    }
     BackHandler(enabled = screen != "Home") {
         screen = "Home"
     }
@@ -612,6 +630,19 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
                         model.setTerminalModifiers(controlDown, altDown)
                     }
                 ) { Text(if (altDown) "ALT ✓" else "ALT") }
+                OutlinedButton(
+                    onClick = {
+                        terminalView?.let { view ->
+                            view.isFocusableInTouchMode = true
+                            view.requestFocus()
+                            view.post {
+                                val input = view.context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                                    as? InputMethodManager
+                                input?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+                            }
+                        }
+                    }
+                ) { Text("KEYBOARD") }
                 OutlinedButton(onClick = { model.sendTerminalInput("\u001b") }) { Text("ESC") }
                 OutlinedButton(onClick = { model.sendTerminalInput("\t") }) { Text("TAB") }
                 OutlinedButton(onClick = { model.sendTerminalInput("\u0003") }) { Text("CTRL+C") }
@@ -624,8 +655,11 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
             AndroidView(
                 factory = { context ->
                     TerminalView(context, null).also { view ->
+                        view.isFocusable = true
+                        view.isFocusableInTouchMode = true
                         terminalView = view
                         model.attachTerminalView(view, session)
+                        view.requestFocus()
                     }
                 },
                 update = { view ->
