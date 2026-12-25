@@ -699,7 +699,7 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
             } else {
                 OutlinedButton(
                     onClick = { model.restartInteractiveTerminal() },
-                    enabled = runtimeReady && !state.packageBusy && !state.isPreparing && !state.isInstalling
+                    enabled = runtimeReady && !state.packageBusy && !state.isPreparing && !state.isInstalling && !state.desktopRunning
                 ) {
                     Text("Restart")
                 }
@@ -1113,12 +1113,12 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
                 ) { Text("Browse") }
                 OutlinedButton(
                     onClick = { model.loadInstalledPackages() },
-                    enabled = runtimeReady && !state.packageBusy
+                    enabled = runtimeReady && !state.packageBusy && !state.isPreparing && !state.isInstalling
                 ) { Text("Refresh list") }
             } else {
                 Button(
                     onClick = { showInstalled = true; model.loadInstalledPackages() },
-                    enabled = runtimeReady && !state.packageBusy,
+                    enabled = runtimeReady && !state.packageBusy && !state.isPreparing && !state.isInstalling,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
                 ) { Text("Installed") }
                 OutlinedButton(
@@ -1215,7 +1215,7 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
                             onClick = {
                                 if (showInstalled) pendingRemoval = item else model.installPackage(item.name)
                             },
-                            enabled = runtimeReady && !state.packageBusy && !state.isPreparing
+                            enabled = runtimeReady && !state.packageBusy && !state.isPreparing && !state.isInstalling
                         ) {
                             Text(if (showInstalled) "Remove" else "Install", color = if (showInstalled) Warning else Accent)
                         }
