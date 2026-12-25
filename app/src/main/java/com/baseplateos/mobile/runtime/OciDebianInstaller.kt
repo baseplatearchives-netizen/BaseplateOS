@@ -124,15 +124,29 @@ class OciDebianInstaller(
         check(staging.mkdirs()) { "Could not create the temporary Debian rootfs" }
 
         try {
+            var downloadedBefore = 0L
             layers.forEachIndexed { index, layer ->
                 coroutineContext.ensureActive()
                 val descriptor = layer.descriptor
                 val number = index + 1
-                emit("Downloading", 5 + (index * 70 / layers.size), "Downloading Debian layer $number of ${layers.size}")
                 val archive = File(downloads, descriptor.digest.removePrefix("sha256:") + ".layer")
-                downloadBlob(descriptor, token, archive)
-                emit("Extracting", 8 + (index * 70 / layers.size), "Applying Debian layer $number of ${layers.size}")
-                extractLayer(archive, descriptor.mediaType, staging)
+                emit("Downloading", 5 + (downloadedBefore * 65 / compressedBytes).toInt(),
+                    "Starting Debian layer $number of ${layers.size}")
+                downloadBlob(descriptor, token, archive) { layerBytesReceived ->
+                    val totalReceived = (downloadedBefore + layerBytesReceived).coerceAtMost(compressedBytes)
+                    val percent = 5 + (totalReceived * 65 / compressedBytes).toInt()
+                    emit(
+                        "Downloading",
+                        percent,
+                        "Layer $number of ${layers.size} · ${formatBytes(totalReceived)} / ${formatBytes(compressedBytes)}"
+                    )
+                }
+                downloadedBefore += descriptor.size
+                val extractionPercent = 72 + (index * 15 / layers.size)
+                emit("Extracting", extractionPercent, "Applying Debian layer $number of ${layers.size}")
+                extractLayer(archive, descriptor.mediaType, staging) { entry ->
+                    emit("Extracting", extractionPercent, entry)
+                }
                 archive.delete()
             }
 
@@ -282,7 +296,12 @@ class OciDebianInstaller(
         return Descriptor(digest.lowercase(Locale.ROOT), size, json.getString("mediaType"))
     }
 
-    private suspend fun downloadBlob(descriptor: Descriptor, token: String, target: File) {
+    private suspend fun downloadBlob(
+        descriptor: Descriptor,
+        token: String,
+        target: File,
+        onBytesReceived: (Long) -> Unit
+    ) {
         val url = URL("$registry/v2/$repository/blobs/${descriptor.digest}")
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 20_000
@@ -307,6 +326,7 @@ class OciDebianInstaller(
                         require(received <= descriptor.size) { "Layer exceeded its declared size" }
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
+                        onBytesReceived(received)
                     }
                 }
             }
@@ -321,7 +341,12 @@ class OciDebianInstaller(
         }
     }
 
-    private suspend fun extractLayer(archive: File, mediaType: String, destination: File) {
+    private suspend fun extractLayer(
+        archive: File,
+        mediaType: String,
+        destination: File,
+        onEntryProgress: (String) -> Unit
+    ) {
         val input: InputStream = BufferedInputStream(FileInputStream(archive))
         val tarInput = when {
             mediaType.contains("gzip") || mediaType.endsWith("+gzip") -> {
@@ -363,6 +388,7 @@ class OciDebianInstaller(
                     continue
                 }
 
+                onEntryProgress("Applying /$name")
                 when {
                     entry.isDirectory -> {
                         if (output.exists() && !output.isDirectory) deleteTree(output)
@@ -390,7 +416,23 @@ class OciDebianInstaller(
                     entry.isFile -> {
                         ensureParent(output)
                         deleteTree(output)
-                        FileOutputStream(output).use { out -> tar.copyTo(out) }
+                        var copiedForEntry = 0L
+                        var lastReportedBytes = 0L
+                        val buffer = ByteArray(64 * 1024)
+                        FileOutputStream(output).use { out ->
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val count = tar.read(buffer)
+                                if (count < 0) break
+                                out.write(buffer, 0, count)
+                                copiedForEntry += count
+                                if (copiedForEntry - lastReportedBytes >= 4L * MIB) {
+                                    onEntryProgress("Applying /$name · ${formatBytes(copiedForEntry)}")
+                                    lastReportedBytes = copiedForEntry
+                                }
+                            }
+                        }
+                        onEntryProgress("Applied /$name")
                         applyMode(output, entry.mode and 0x1FF)
                     }
                     else -> {
@@ -509,6 +551,15 @@ class OciDebianInstaller(
             .digest(bytes)
             .joinToString("") { "%02x".format(it) }
         return "sha256:$hex"
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val mib = bytes / MIB
+        return if (mib >= 1024L) {
+            String.format(Locale.ROOT, "%.1f GB", mib / 1024.0)
+        } else {
+            "$mib MB"
+        }
     }
 
     private fun emit(phase: String, percent: Int, detail: String) {
