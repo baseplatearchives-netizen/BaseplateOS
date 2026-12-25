@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -132,7 +133,7 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
         screen = "Home"
     }
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 18.dp)) {
+        Column(modifier = Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 18.dp, vertical = 18.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -189,6 +190,57 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.2.sp
                     )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            if (screen != "Home" && state.isInstalling) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Panel)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Debian installation is running",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                if (state.installPhase == "Extracting") "Unpacking" else "${state.installProgress}%",
+                                color = Accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        if (state.installPhase == "Extracting") {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Accent,
+                                trackColor = PanelRaised
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { state.installProgress / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Accent,
+                                trackColor = PanelRaised
+                            )
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            state.installDetail,
+                            color = Muted,
+                            fontSize = 10.sp
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -270,7 +322,11 @@ private fun HomeScreen(state: LauncherState, model: BaseplateViewModel, open: (S
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            state.installPhase + " · " + state.installProgress + "%",
+                            if (state.installPhase == "Extracting") {
+                                "Extracting · Working"
+                            } else {
+                                state.installPhase + " · " + state.installProgress + "%"
+                            },
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
