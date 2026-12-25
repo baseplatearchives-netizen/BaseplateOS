@@ -1,9 +1,7 @@
 package com.baseplateos.mobile
 
 import android.os.Bundle
-import android.app.Activity
 import android.content.Context
-import android.content.pm.ActivityInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebSettings
 import android.webkit.WebResourceRequest
@@ -24,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -140,21 +139,11 @@ private val desktopApps = listOf(
 
 @Composable
 private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
-    val context = LocalContext.current
-    val activity = context as? Activity
     var screen by rememberSaveable { mutableStateOf("Home") }
-
-    LaunchedEffect(screen, activity) {
-        activity?.requestedOrientation = if (screen == "Terminal" || screen == "Desktop") {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-    }
     BackHandler(enabled = screen != "Home") {
         screen = "Home"
     }
-    Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
+    Surface(modifier = Modifier.fillMaxSize().imePadding(), color = Ink) {
         Column(modifier = Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 18.dp, vertical = 18.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -309,22 +298,31 @@ private fun HomeScreen(state: LauncherState, model: BaseplateViewModel, open: (S
             colors = CardDefaults.cardColors(containerColor = Panel)
         ) {
             Column(Modifier.padding(18.dp)) {
-                Text("YOUR LINUX WORKSPACE", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Text(
+                    "YOUR LINUX WORKSPACE",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.4.sp
+                )
                 Spacer(Modifier.height(7.dp))
                 Text(
                     if (state.runtime?.debianInstalled == true) "Debian is ready."
-                    else "A Linux workspace for your phone.",
+                    else "Choose how BaseplateOS should be installed.",
                     color = Color.White,
-                    fontSize = 22.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(12.dp))
                 StatusLine(
                     good = state.runtime?.debianInstalled == true,
                     text = when {
-                        state.runtime?.debianInstalled == true -> "Debian " + (state.runtime?.debianVersion ?: "") + " installed"
-                        state.runtime?.workspaceReady == true -> "Workspace prepared · Debian not installed"
-                        else -> "Linux workspace not prepared"
+                        state.runtime?.debianInstalled == true ->
+                            "Debian " + (state.runtime?.debianVersion ?: "") + " installed"
+                        state.runtime?.workspaceReady == true ->
+                            "Workspace prepared · Debian not installed"
+                        state.isPreparing -> "Preparing Linux workspace…"
+                        else -> "Linux workspace not installed"
                     }
                 )
                 Spacer(Modifier.height(12.dp))
@@ -347,44 +345,127 @@ private fun HomeScreen(state: LauncherState, model: BaseplateViewModel, open: (S
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            if (state.installPhase == "Extracting") {
-                                "Extracting · Working"
-                            } else {
-                                state.installPhase + " · " + state.installProgress + "%"
-                            },
+                            if (state.installPhase == "Extracting") "Extracting Debian…"
+                            else state.installPhase + " · " + state.installProgress + "%",
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(state.installDetail, color = Muted, fontSize = 11.sp)
                     }
-                    state.runtime?.debianInstalled == true -> {
-                        Text("Debian ARM64 root filesystem verified and installed in app-private storage.", color = Muted, fontSize = 12.sp)
+
+                    state.desktopInstalling -> {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Accent,
+                            trackColor = PanelRaised
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Installing the graphical desktop…",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Debian is ready. BaseplateOS is now adding LXQt and the local display components.",
+                            color = Muted,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        )
+                        if (state.desktopInstallOutput.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                state.desktopInstallOutput.takeLast(1_200),
+                                color = Muted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 8.sp,
+                                lineHeight = 10.sp
+                            )
+                        }
                     }
+
+                    state.runtime?.debianInstalled == true -> {
+                        Text(
+                            "The Debian ARM64 system is installed. Terminal is ready to use.",
+                            color = Muted,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        if (!state.desktopInstalled) {
+                            Button(
+                                onClick = { model.installDesktopEnvironment() },
+                                enabled = !state.isPreparing && !state.packageBusy && !state.terminalBusy,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Accent,
+                                    contentColor = Ink
+                                )
+                            ) {
+                                Text("Download Desktop + Terminal", fontWeight = FontWeight.Bold)
+                            }
+                            Text(
+                                "Adds LXQt and the graphics bridge without reinstalling Debian.",
+                                color = Muted,
+                                fontSize = 10.sp
+                            )
+                        } else {
+                            StatusLine(good = true, text = "Desktop components installed · Terminal included")
+                        }
+                    }
+
                     else -> {
                         Text(
-                            "Install the official Debian ARM64 userspace. This downloads verified image layers and keeps the current installation until the new one passes validation.",
+                            "Pick one setup. Terminal uses the smaller Debian installation. Desktop includes Terminal and downloads the extra graphical environment.",
                             color = Muted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(12.dp))
                         Button(
-                            onClick = { model.installDebian() },
-                            enabled = !state.isPreparing,
-                            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
+                            onClick = { model.installDebian(installDesktopAfter = false) },
+                            enabled = !state.isPreparing && !state.isInstalling,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Accent,
+                                contentColor = Ink
+                            )
                         ) {
                             if (state.isPreparing) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Ink)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Ink
+                                )
                                 Spacer(Modifier.size(8.dp))
                             }
-                            Text("Install Debian ARM64", fontWeight = FontWeight.Bold)
+                            Text("Install Terminal only", fontWeight = FontWeight.Bold)
                         }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { model.installDebian(installDesktopAfter = true) },
+                            enabled = !state.isPreparing && !state.isInstalling,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Install Desktop + Terminal", fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            "Desktop needs more storage and a larger download. You can start with Terminal and add Desktop later.",
+                            color = Muted,
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp
+                        )
                     }
                 }
+
                 state.error?.let {
                     Spacer(Modifier.height(10.dp))
                     Text(it, color = Color(0xFFFF9B9B), fontSize = 12.sp)
+                }
+                state.desktopError?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = Color(0xFFFF9B9B), fontSize = 11.sp)
                 }
                 state.notice?.let {
                     Spacer(Modifier.height(8.dp))
@@ -393,20 +474,27 @@ private fun HomeScreen(state: LauncherState, model: BaseplateViewModel, open: (S
             }
         }
 
-        Spacer(Modifier.height(20.dp))
-        Text("WORKSPACE", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-        Spacer(Modifier.height(10.dp))
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(desktopApps) { app -> AppTile(app) { open(app.destination) } }
+        if (state.runtime?.debianInstalled == true) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "WORKSPACE",
+                color = Muted,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(desktopApps) { app -> AppTile(app) { open(app.destination) } }
+            }
         }
     }
 }
-
 @Composable
 private fun AppsScreen(open: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
