@@ -59,6 +59,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
     implementation("org.apache.commons:commons-compress:1.27.1")
+    // Termux terminal-view and terminal-emulator modules (Apache-2.0 exception).
+    implementation("com.termux.termux-app:terminal-view:0.118.0")
     testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
