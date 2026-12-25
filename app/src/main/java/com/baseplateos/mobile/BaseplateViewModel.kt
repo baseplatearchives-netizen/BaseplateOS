@@ -809,11 +809,11 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             "lxqt-core openbox dbus-daemon dbus-x11 tigervnc-standalone-server tigervnc-tools novnc websockify " +
             "qterminal fonts-dejavu-core"
 
-        const val DESKTOP_SESSION_COMMAND = """
+        val DESKTOP_SESSION_COMMAND = """
 set -eu
 export DISPLAY=:1
 export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
-mkdir -p "$XDG_RUNTIME_DIR" /tmp/.X11-unix
+mkdir -p "${'XDG_RUNTIME_DIR" /tmp/.X11-unix
 chmod 700 "$XDG_RUNTIME_DIR"
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 
@@ -857,7 +857,306 @@ dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
 LXQT_PID=$!
 sleep 1
 websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-"""
+}XDG_RUNTIME_DIR" /tmp/.X11-unix
+chmod 700 "${'XDG_RUNTIME_DIR"
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+
+if ! command -v Xtigervnc >/dev/null 2>&1; then
+    echo "TigerVNC server binary (Xtigervnc) is missing."
+    exit 127
+fi
+if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1; then
+    echo "LXQt or websockify is missing. Install the desktop packages first."
+    exit 127
+fi
+
+Xtigervnc :1 -localhost yes -SecurityTypes None -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
+XVNC_PID=$!
+LXQT_PID=
+cleanup() {
+    if [ -n "$LXQT_PID" ]; then kill -TERM "$LXQT_PID" 2>/dev/null || true; fi
+    kill -TERM "$XVNC_PID" 2>/dev/null || true
+    wait "$LXQT_PID" 2>/dev/null || true
+    wait "$XVNC_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}XDG_RUNTIME_DIR"
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+
+if ! command -v Xtigervnc >/dev/null 2>&1; then
+    echo "TigerVNC server binary (Xtigervnc) is missing."
+    exit 127
+fi
+if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1; then
+    echo "LXQt or websockify is missing. Install the desktop packages first."
+    exit 127
+fi
+
+Xtigervnc :1 -localhost yes -SecurityTypes None -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
+XVNC_PID=${'!
+LXQT_PID=
+cleanup() {
+    if [ -n "$LXQT_PID" ]; then kill -TERM "$LXQT_PID" 2>/dev/null || true; fi
+    kill -TERM "$XVNC_PID" 2>/dev/null || true
+    wait "$LXQT_PID" 2>/dev/null || true
+    wait "$XVNC_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}!
+LXQT_PID=
+cleanup() {
+    if [ -n "${'LXQT_PID" ]; then kill -TERM "$LXQT_PID" 2>/dev/null || true; fi
+    kill -TERM "$XVNC_PID" 2>/dev/null || true
+    wait "$LXQT_PID" 2>/dev/null || true
+    wait "$XVNC_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}LXQT_PID" ]; then kill -TERM "${'LXQT_PID" 2>/dev/null || true; fi
+    kill -TERM "$XVNC_PID" 2>/dev/null || true
+    wait "$LXQT_PID" 2>/dev/null || true
+    wait "$XVNC_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}LXQT_PID" 2>/dev/null || true; fi
+    kill -TERM "${'XVNC_PID" 2>/dev/null || true
+    wait "$LXQT_PID" 2>/dev/null || true
+    wait "$XVNC_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}XVNC_PID" 2>/dev/null || true
+    wait "${'LXQT_PID" 2>/dev/null || true
+    wait "$XVNC_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}LXQT_PID" 2>/dev/null || true
+    wait "${'XVNC_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}XVNC_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+attempt=0
+while [ "${'attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}attempt" -lt 40 ]; do
+    if ! kill -0 "${'XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=${'((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=${'!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+}!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+""".trimIndent()
     }
 
     private fun readMemory(): Pair<Long, Long> {
