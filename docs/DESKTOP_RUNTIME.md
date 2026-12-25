@@ -8,8 +8,11 @@ The optional graphical desktop runs inside the Debian ARM64 root filesystem:
 - Android WebView displays the noVNC client inside the BaseplateOS Desktop page.
 
 The VNC and websockify listeners bind to 127.0.0.1, not the LAN or public interfaces.
-The VNC session is created as one tracked PRoot PTY process group, so the Stop action
-terminates the desktop and its display bridge together.
+Each start generates a cryptographically random eight-character VNC password. TigerVNC
+uses VncAuth and a mode-0600 temporary password file; the password is shown only in the
+active Desktop screen and cleared when the session stops. The VNC session is created as
+one tracked PRoot PTY process group, so the Stop action terminates the desktop and its
+display bridge together.
 
 The install is explicit and optional because the graphical packages consume additional
 rootfs storage. All packages are installed in app-private Debian storage. The Android

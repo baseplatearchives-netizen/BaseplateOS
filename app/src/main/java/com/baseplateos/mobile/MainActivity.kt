@@ -835,6 +835,12 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
                     OutlinedButton(onClick = { desktopWebView?.reload() }) { Text("Reconnect") }
                     Text("1280 × 720 · 16-bit", color = Muted, fontSize = 10.sp)
                 }
+                Text(
+                    "When noVNC asks for authentication, use this session password: " + state.desktopPassword,
+                    color = Good,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Spacer(Modifier.height(6.dp))
                 if (connectReady) {
                     AndroidView(
