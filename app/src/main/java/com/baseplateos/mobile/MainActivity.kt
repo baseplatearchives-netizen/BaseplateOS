@@ -957,6 +957,22 @@ private fun RunningDesktopScreen(
     var bootTerminalView by remember { mutableStateOf<TerminalView?>(null) }
     var desktopWebView by remember { mutableStateOf<WebView?>(null) }
 
+    LaunchedEffect(state.desktopReady) {
+        if (state.desktopReady) {
+            bootTerminalView?.let(model::detachDesktopTerminalView)
+            bootTerminalView = null
+        } else {
+            desktopWebView?.let { view ->
+                runCatching {
+                    view.stopLoading()
+                    view.loadUrl("about:blank")
+                    view.destroy()
+                }
+            }
+            desktopWebView = null
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             bootTerminalView?.let(model::detachDesktopTerminalView)
