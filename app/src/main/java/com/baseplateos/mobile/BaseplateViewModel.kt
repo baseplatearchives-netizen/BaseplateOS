@@ -916,8 +916,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 set -eu
 umask 077
 export DISPLAY=:1
-printf '\n[BaseplateOS] Starting Linux graphical machine...\n'
-printf '[1/4] Preparing X11 runtime...\n'
+printf "\n[BaseplateOS] Starting Linux graphical machine...\n"
+printf "[1/4] Preparing X11 runtime...\n"
 export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
 mkdir -p "${'$'}XDG_RUNTIME_DIR" /tmp/.X11-unix
 chmod 700 "${'$'}XDG_RUNTIME_DIR"
@@ -938,7 +938,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-if [ -z "${'$'}{BASEPLATE_VNC_PASSWORD-}" ]; then
+if [ -z "${'$'}BASEPLATE_VNC_PASSWORD" ]; then
     echo "A temporary VNC password was not provided."
     exit 2
 fi
@@ -955,8 +955,8 @@ if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 
     exit 127
 fi
 
-printf '[2/4] Starting virtual X11 display...\\n'
-Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'
+printf "[2/4] Starting virtual X11 display...\n"
+Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'$'}PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
 XVNC_PID=${'$'}!
 
 attempt=0
@@ -975,7 +975,7 @@ if [ ! -S /tmp/.X11-unix/X1 ]; then
     exit 1
 fi
 
-printf '[3/4] Starting LXQt desktop and panel...\n'
+printf "[3/4] Starting LXQt desktop and panel...\n"
 dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
 LXQT_PID=${'$'}!
 sleep 2
@@ -985,7 +985,7 @@ if ! kill -0 "${'$'}LXQT_PID" 2>/dev/null; then
     exit 1
 fi
 
-printf '[4/4] Starting local noVNC display bridge...\n'
+printf "[4/4] Starting local noVNC display bridge...\n"
 websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
 WEBSOCKIFY_PID=${'$'}!
 attempt=0
@@ -996,8 +996,8 @@ while [ "${'$'}attempt" -lt 40 ]; do
         cat /tmp/baseplate-websockify.log
         exit 1
     fi
-    if /bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/5901' 2>/dev/null &&
-       /bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/6080' 2>/dev/null; then
+    if /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/5901" 2>/dev/null &&
+       /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/6080" 2>/dev/null; then
         WEB_READY=1
         break
     fi
