@@ -3,6 +3,7 @@ package com.baseplateos.mobile
 import android.os.Bundle
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.view.inputmethod.InputMethodManager
@@ -80,7 +81,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -145,12 +145,22 @@ private val desktopApps = listOf(
     DesktopApp("Game Center", "Compatibility status", Icons.Rounded.Gamepad, "Game Center")
 )
 
+private fun findActivity(context: Context): Activity? {
+    var current: Context? = context
+    while (current != null) {
+        if (current is Activity) return current
+        current = (current as? ContextWrapper)?.baseContext
+    }
+    return null
+}
+
 @Composable
 private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
     var screen by rememberSaveable { mutableStateOf("Home") }
     val machineFullscreen = state.desktopRunning && screen == "Desktop"
-    val activity = LocalView.current.context as? Activity
-    BackHandler(enabled = screen != "Home" && !state.desktopRunning) {
+    val activity = findActivity(LocalContext.current)
+    BackHandler(enabled = screen != "Home") {
+        if (state.desktopRunning) model.stopDesktop()
         screen = "Home"
     }
 
@@ -1048,17 +1058,6 @@ private fun RunningDesktopScreen(
             }
         }
 
-        if (state.desktopReady) {
-            Text(
-                "LXQt desktop · swipe from screen edge to show Android system controls",
-                color = Color(0xCCFFFFFF),
-                fontSize = 9.sp,
-                modifier = Modifier.align(Alignment.BottomStart)
-                    .padding(start = 10.dp, bottom = 8.dp)
-                    .background(Color(0x99090C12), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
-            )
-        }
     }
 
     if (confirmPowerOff) {
