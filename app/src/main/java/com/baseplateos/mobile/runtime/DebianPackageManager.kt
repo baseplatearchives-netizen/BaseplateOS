@@ -7,7 +7,12 @@ package com.baseplateos.mobile.runtime
  */
 class DebianPackageManager(private val runner: ProotCommandRunner) {
     fun updateIndex(onOutput: ((String) -> Unit)? = null): ProotCommandRunner.Result =
-        runner.execute("apt-get update", PACKAGE_TIMEOUT_MS, onOutput)
+        runner.execute(
+            "apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true " +
+                "-o Acquire::https::No-Cache=true update",
+            PACKAGE_TIMEOUT_MS,
+            onOutput
+        )
 
     fun search(
         query: String,
