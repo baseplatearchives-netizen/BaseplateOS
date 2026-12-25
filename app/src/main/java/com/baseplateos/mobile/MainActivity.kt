@@ -68,6 +68,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -141,17 +142,13 @@ private val desktopApps = listOf(
 private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
     val context = LocalContext.current
     val activity = context as? Activity
-    var screen by remember { mutableStateOf("Home") }
+    var screen by rememberSaveable { mutableStateOf("Home") }
 
-    DisposableEffect(screen, activity) {
-        val previousOrientation = activity?.requestedOrientation
+    LaunchedEffect(screen, activity) {
         activity?.requestedOrientation = if (screen == "Terminal" || screen == "Desktop") {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-        onDispose {
-            if (previousOrientation != null) activity?.requestedOrientation = previousOrientation
         }
     }
     BackHandler(enabled = screen != "Home") {
