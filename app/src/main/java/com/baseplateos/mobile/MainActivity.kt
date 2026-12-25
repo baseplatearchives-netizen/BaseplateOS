@@ -215,7 +215,7 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
                             modifier = Modifier.background(PanelRaised, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp)
                         )
                     }
-                    val linuxOperationBusy = state.terminalBusy || state.packageBusy || state.desktopInstalling
+                    val linuxOperationBusy = state.isInstalling || state.terminalBusy || state.packageBusy || state.desktopInstalling
                     TextButton(
                         onClick = {
                             if (linuxOperationBusy) model.cancelLinuxOperation() else model.refresh()
@@ -699,7 +699,7 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
             } else {
                 OutlinedButton(
                     onClick = { model.restartInteractiveTerminal() },
-                    enabled = runtimeReady && !state.packageBusy && !state.isInstalling
+                    enabled = runtimeReady && !state.packageBusy && !state.isPreparing && !state.isInstalling
                 ) {
                     Text("Restart")
                 }
@@ -1108,7 +1108,7 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
             if (showInstalled) {
                 Button(
                     onClick = { showInstalled = false },
-                    enabled = !state.packageBusy,
+                    enabled = !state.packageBusy && !state.isPreparing,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
                 ) { Text("Browse") }
                 OutlinedButton(
@@ -1142,7 +1142,7 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { model.searchPackages(query) },
-                    enabled = runtimeReady && query.isNotBlank() && !state.packageBusy,
+                    enabled = runtimeReady && query.isNotBlank() && !state.packageBusy && !state.isPreparing,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
                 ) {
                     Text("Search")
@@ -1215,7 +1215,7 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
                             onClick = {
                                 if (showInstalled) pendingRemoval = item else model.installPackage(item.name)
                             },
-                            enabled = runtimeReady && !state.packageBusy
+                            enabled = runtimeReady && !state.packageBusy && !state.isPreparing
                         ) {
                             Text(if (showInstalled) "Remove" else "Install", color = if (showInstalled) Warning else Accent)
                         }
