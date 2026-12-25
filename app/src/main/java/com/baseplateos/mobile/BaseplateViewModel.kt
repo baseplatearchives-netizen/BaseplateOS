@@ -942,10 +942,13 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         const val MAX_DESKTOP_OUTPUT_CHARS = 8 * 1024
         const val DESKTOP_INSTALL_TIMEOUT_MS = 1_200_000L
 
-        val DESKTOP_CHECK_COMMAND = """
-set -eu
-for command_name in startlxqt pcmanfm-qt qterminal Xtigervnc websockify dbus-run-session tigervncpasswd; do
-    if ! command -v "${'
+        const val DESKTOP_CHECK_COMMAND =
+            "set -eu; " +
+            "for command_name in startlxqt pcmanfm-qt qterminal Xtigervnc websockify dbus-run-session tigervncpasswd; do " +
+            "if ! command -v \"\$command_name\" >/dev/null 2>&1; then " +
+            "echo \"Missing required desktop command: \$command_name\"; exit 1; fi; done; " +
+            "test -f /usr/share/novnc/vnc.html || { echo \"Missing noVNC client: /usr/share/novnc/vnc.html\"; exit 1; }; " +
+            "echo \"All required Linux desktop components are installed.\""
 
         const val DESKTOP_INSTALL_COMMAND =
             "set -eu; " +
