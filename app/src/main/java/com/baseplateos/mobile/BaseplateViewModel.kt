@@ -14,6 +14,8 @@ import com.baseplateos.mobile.runtime.RuntimeManager
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,6 +68,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     private var interactiveSession: TerminalSession? = null
     private var terminalClient: BaseplateTerminalClient? = null
     private var restartAfterSessionExit = false
+    private var debianInstallJob: Job? = null
     private var desktopSession: TerminalSession? = null
     private var desktopClient: BaseplateTerminalClient? = null
     private val _state = MutableStateFlow(LauncherState())
@@ -163,12 +166,13 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun installDebian(installDesktopAfter: Boolean = false) {
-        if (_state.value.isInstalling || _state.value.isPreparing ||
+        if (debianInstallJob?.isActive == true ||
+            _state.value.isInstalling || _state.value.isPreparing ||
             _state.value.packageBusy || _state.value.terminalBusy ||
             _state.value.desktopInstalling || _state.value.desktopRunning ||
             commandRunner.hasActiveProcess()
         ) return
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             var installedSuccessfully = false
             _state.update {
                 it.copy(
@@ -210,14 +214,17 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(error = userFacingInstallError(error))
                 }
             } finally {
-                val status = withContext(Dispatchers.IO) { runtimeManager.status() }
+                val status = withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { runtimeManager.status() }.getOrNull()
+                }
                 _state.update {
                     it.copy(
-                        runtime = status,
-                        appStorageAvailableBytes = status.availableBytes,
+                        runtime = status ?: it.runtime,
+                        appStorageAvailableBytes = status?.availableBytes ?: it.appStorageAvailableBytes,
                         isInstalling = false
                     )
                 }
+                debianInstallJob = null
             }
 
             if (installedSuccessfully && installDesktopAfter) {
@@ -232,6 +239,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
+        debianInstallJob = job
     }
 
     fun getOrCreateInteractiveTerminal(): TerminalSession? {
@@ -859,13 +867,20 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun cancelLinuxOperation() {
+        val installJob = debianInstallJob
+        val debianInstallWasActive = installJob?.isActive == true
+        if (debianInstallWasActive) {
+            installJob?.cancel(CancellationException("Debian installation cancelled by user."))
+        }
+
         val commandCancelled = commandRunner.cancelActive()
         val session = interactiveSession
         val terminalWasActive = _state.value.terminalBusy && session != null
         if (terminalWasActive) {
             session?.let(::terminateInteractiveSession)
         }
-        val accepted = commandCancelled || terminalWasActive
+
+        val accepted = debianInstallWasActive || commandCancelled || terminalWasActive
         _state.update {
             it.copy(
                 notice = if (accepted) {
@@ -876,7 +891,6 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
     }
-
     override fun onCleared() {
         commandRunner.cancelActive()
         interactiveSession?.let { terminateInteractiveSession(it, graceful = false) }
