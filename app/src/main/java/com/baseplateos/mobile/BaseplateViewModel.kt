@@ -47,7 +47,13 @@ data class LauncherState(
     val packageBusy: Boolean = false,
     val packageItems: List<PackageSearchItem> = emptyList(),
     val installedPackageItems: List<PackageSearchItem> = emptyList(),
-    val packageOutput: String = ""
+    val packageOutput: String = "",
+    val desktopInstalled: Boolean = false,
+    val desktopInstalling: Boolean = false,
+    val desktopInstallOutput: String = "",
+    val desktopRunning: Boolean = false,
+    val desktopGeneration: Int = 0,
+    val desktopError: String? = null
 )
 
 class BaseplateViewModel(application: Application) : AndroidViewModel(application) {
@@ -56,6 +62,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     private var interactiveSession: TerminalSession? = null
     private var terminalClient: BaseplateTerminalClient? = null
     private var restartAfterSessionExit = false
+    private var desktopSession: TerminalSession? = null
+    private var desktopClient: BaseplateTerminalClient? = null
     private val _state = MutableStateFlow(LauncherState())
     val state: StateFlow<LauncherState> = _state.asStateFlow()
 
@@ -65,12 +73,25 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refresh() {
         if (_state.value.isPreparing || _state.value.isInstalling ||
-            _state.value.packageBusy || _state.value.terminalBusy || commandRunner.hasActiveProcess()
+            _state.value.packageBusy || _state.value.terminalBusy ||
+            _state.value.desktopInstalling || commandRunner.hasActiveProcess()
         ) return
         viewModelScope.launch {
             _state.update { it.copy(isPreparing = true, error = null) }
             try {
                 val status = withContext(Dispatchers.IO) { runtimeManager.prepareWorkspace() }
+                val desktopInstalled = withContext(Dispatchers.IO) {
+                    if (!status.debianInstalled || !status.prootAvailable) {
+                        false
+                    } else if (_state.value.desktopRunning) {
+                        true
+                    } else {
+                        runCatching {
+                            val result = commandRunner.execute(DESKTOP_CHECK_COMMAND, 30_000L)
+                            result.exitCode == 0 && !result.timedOut && !result.cancelled
+                        }.getOrDefault(false)
+                    }
+                }
                 val memory = readMemory()
                 _state.update {
                     it.copy(
@@ -78,6 +99,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                         totalMemoryBytes = memory.first,
                         availableMemoryBytes = memory.second,
                         appStorageAvailableBytes = status.availableBytes,
+                        desktopInstalled = desktopInstalled,
                         error = null
                     )
                 }
@@ -95,7 +117,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun prepareWorkspace() {
         if (_state.value.isPreparing || _state.value.isInstalling ||
-            _state.value.packageBusy || _state.value.terminalBusy || commandRunner.hasActiveProcess()
+            _state.value.packageBusy || _state.value.terminalBusy ||
+            _state.value.desktopInstalling || commandRunner.hasActiveProcess()
         ) return
         viewModelScope.launch {
             _state.update { it.copy(isPreparing = true, error = null, notice = null) }
@@ -361,6 +384,206 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+
+    /**
+     * Install a real lightweight Linux desktop and its local display bridge.
+     * All files stay inside Debian's app-private rootfs; no Android storage
+     * permission or root access is required.
+     */
+    fun installDesktopEnvironment() {
+        val current = _state.value
+        if (current.desktopInstalling || current.desktopRunning || current.isInstalling ||
+            current.isPreparing || current.packageBusy || current.terminalBusy ||
+            current.runtime?.debianInstalled != true || current.runtime.prootAvailable != true ||
+            commandRunner.hasActiveProcess()
+        ) return
+
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    desktopInstalling = true,
+                    desktopInstallOutput = "Preparing LXQt desktop packages...\n",
+                    desktopError = null,
+                    notice = null
+                )
+            }
+            val liveOutput = StringBuilder("Preparing LXQt desktop packages...\n")
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    commandRunner.execute(
+                        DESKTOP_INSTALL_COMMAND,
+                        DESKTOP_INSTALL_TIMEOUT_MS
+                    ) { chunk ->
+                        val snapshot = synchronized(liveOutput) {
+                            liveOutput.append(chunk)
+                            if (liveOutput.length > MAX_DESKTOP_OUTPUT_CHARS) {
+                                liveOutput.delete(0, liveOutput.length - MAX_DESKTOP_OUTPUT_CHARS)
+                            }
+                            liveOutput.toString()
+                        }
+                        _state.update { it.copy(desktopInstallOutput = snapshot) }
+                    }
+                }
+                val success = result.exitCode == 0 && !result.timedOut && !result.cancelled
+                _state.update {
+                    it.copy(
+                        desktopInstalled = success,
+                        desktopError = when {
+                            result.cancelled -> "Desktop package installation was cancelled."
+                            result.timedOut -> "Desktop package installation timed out. Check the output and retry."
+                            success -> null
+                            else -> "APT could not finish installing the desktop. Check the output below."
+                        },
+                        notice = if (success) {
+                            "LXQt desktop installed. You can now start Desktop."
+                        } else null,
+                        desktopInstallOutput = synchronized(liveOutput) {
+                            liveOutput.toString().takeLast(MAX_DESKTOP_OUTPUT_CHARS) +
+                                "\n\n" + when {
+                                    result.cancelled -> "Installation cancelled."
+                                    result.timedOut -> "Installation timed out."
+                                    else -> "APT exit code: " + result.exitCode
+                                }
+                        }
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        desktopInstalled = false,
+                        desktopError = error.message ?: "Could not install the LXQt desktop."
+                    )
+                }
+            } finally {
+                _state.update { it.copy(desktopInstalling = false) }
+            }
+        }
+    }
+
+    /** Start LXQt, TigerVNC and noVNC inside one stoppable PRoot PTY session. */
+    fun startDesktop() {
+        val current = _state.value
+        if (current.desktopRunning) {
+            _state.update { it.copy(desktopGeneration = it.desktopGeneration + 1) }
+            return
+        }
+        if (current.desktopInstalled != true || current.runtime?.debianInstalled != true ||
+            current.runtime.prootAvailable != true || current.desktopInstalling ||
+            current.packageBusy || current.terminalBusy || current.isInstalling ||
+            current.isPreparing || commandRunner.hasActiveProcess()
+        ) {
+            _state.update {
+                it.copy(desktopError = "Install Debian and the LXQt desktop before starting the graphical session.")
+            }
+            return
+        }
+
+        try {
+            val proot = runtimeManager.prootExecutable()
+                ?: throw IllegalStateException("The Android PRoot executable is missing.")
+            val loader = runtimeManager.prootLoader()
+                ?: throw IllegalStateException("The PRoot loader is missing.")
+            require(runtimeManager.tempDirectory.isDirectory || runtimeManager.tempDirectory.mkdirs()) {
+                "Could not prepare the Linux temporary directory."
+            }
+
+            val guestArguments = arrayOf(
+                proot.absolutePath,
+                "--link2symlink",
+                "-0",
+                "-r", runtimeManager.rootfsDirectory.absolutePath,
+                "-b", "/dev",
+                "-b", "/proc",
+                "-b", "/sys",
+                "-w", "/root",
+                "/usr/bin/env", "-i",
+                "HOME=/root",
+                "USER=root",
+                "LOGNAME=root",
+                "SHELL=/bin/sh",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "TERM=xterm-256color",
+                "COLORTERM=truecolor",
+                "TMPDIR=/tmp",
+                "/bin/sh", "-lc", DESKTOP_SESSION_COMMAND
+            )
+            val hostEnvironment = arrayOf(
+                "ANDROID_ROOT=/system",
+                "ANDROID_DATA=/data",
+                "HOME=" + runtimeManager.runtimeDirectory.absolutePath,
+                "TMPDIR=" + runtimeManager.tempDirectory.absolutePath,
+                "PATH=/system/bin:/system/xbin",
+                "LANG=C",
+                "TERM=xterm-256color",
+                "LD_LIBRARY_PATH=" + runtimeManager.nativeLibraryDirectory.absolutePath,
+                "PROOT_LOADER=" + loader.absolutePath,
+                "PROOT_TMP_DIR=" + runtimeManager.tempDirectory.absolutePath
+            )
+            val client = BaseplateTerminalClient(
+                onSessionFinished = { finished, exitCode ->
+                    if (desktopSession === finished) {
+                        desktopSession = null
+                        desktopClient = null
+                        _state.update {
+                            it.copy(
+                                desktopRunning = false,
+                                desktopError = if (exitCode == 0) null else {
+                                    "The Linux desktop session exited (code $exitCode). Check Debian packages and retry."
+                                },
+                                notice = "Linux desktop session stopped."
+                            )
+                        }
+                    }
+                },
+                onTitleChanged = { }
+            )
+            val session = TerminalSession(
+                proot.absolutePath,
+                runtimeManager.runtimeDirectory.absolutePath,
+                guestArguments,
+                hostEnvironment,
+                1_500,
+                client
+            )
+            desktopClient = client
+            desktopSession = session
+            _state.update {
+                it.copy(
+                    desktopRunning = true,
+                    desktopGeneration = it.desktopGeneration + 1,
+                    desktopError = null,
+                    notice = "Starting LXQt desktop and local display bridge..."
+                )
+            }
+        } catch (error: Exception) {
+            _state.update {
+                it.copy(
+                    desktopRunning = false,
+                    desktopError = error.message ?: "Could not start the Linux desktop."
+                )
+            }
+        }
+    }
+
+    fun stopDesktop() {
+        val session = desktopSession
+        if (session == null) {
+            _state.update { it.copy(desktopRunning = false) }
+            return
+        }
+        if (session.isRunning) {
+            terminateInteractiveSession(session)
+            _state.update { it.copy(notice = "Stopping LXQt and its display bridge...") }
+        } else {
+            desktopSession = null
+            desktopClient = null
+            _state.update { it.copy(desktopRunning = false) }
+        }
+    }
+
     fun searchPackages(query: String) {
         runPackageOperation("Searching Debian packages") { manager, onOutput ->
             manager.search(query, onOutput)
@@ -397,6 +620,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         operation: (DebianPackageManager, (String) -> Unit) -> ProotCommandRunner.Result
     ) {
         if (_state.value.packageBusy || _state.value.terminalBusy ||
+            _state.value.desktopRunning || _state.value.desktopInstalling ||
             _state.value.isInstalling || _state.value.isPreparing || commandRunner.hasActiveProcess()
         ) return
 
@@ -551,8 +775,11 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         commandRunner.cancelActive()
         interactiveSession?.let(::terminateInteractiveSession)
+        desktopSession?.let(::terminateInteractiveSession)
         interactiveSession = null
         terminalClient = null
+        desktopSession = null
+        desktopClient = null
         super.onCleared()
     }
 
@@ -567,6 +794,69 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
     private companion object {
         const val MAX_PACKAGE_OUTPUT_CHARS = 12 * 1024
+        const val MAX_DESKTOP_OUTPUT_CHARS = 8 * 1024
+        const val DESKTOP_INSTALL_TIMEOUT_MS = 1_200_000L
+
+        const val DESKTOP_CHECK_COMMAND =
+            "command -v startlxqt >/dev/null 2>&1 && command -v Xtigervnc >/dev/null 2>&1 && " +
+            "command -v websockify >/dev/null 2>&1 && command -v dbus-run-session >/dev/null 2>&1 && " +
+            "test -f /usr/share/novnc/vnc.html"
+
+        const val DESKTOP_INSTALL_COMMAND =
+            "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y " +
+            "--no-install-recommends -o Dpkg::Use-Pty=0 " +
+            "lxqt-core openbox dbus-x11 tigervnc-standalone-server novnc websockify " +
+            "qterminal fonts-dejavu-core"
+
+        const val DESKTOP_SESSION_COMMAND = """
+set -eu
+export DISPLAY=:1
+export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
+mkdir -p "$XDG_RUNTIME_DIR" /tmp/.X11-unix
+chmod 700 "$XDG_RUNTIME_DIR"
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+
+if ! command -v Xtigervnc >/dev/null 2>&1; then
+    echo "TigerVNC server binary (Xtigervnc) is missing."
+    exit 127
+fi
+if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1; then
+    echo "LXQt or websockify is missing. Install the desktop packages first."
+    exit 127
+fi
+
+Xtigervnc :1 -localhost yes -SecurityTypes None -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
+XVNC_PID=$!
+LXQT_PID=
+cleanup() {
+    if [ -n "$LXQT_PID" ]; then kill -TERM "$LXQT_PID" 2>/dev/null || true; fi
+    kill -TERM "$XVNC_PID" 2>/dev/null || true
+    wait "$LXQT_PID" 2>/dev/null || true
+    wait "$XVNC_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=$!
+sleep 1
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+"""
     }
 
     private fun readMemory(): Pair<Long, Long> {

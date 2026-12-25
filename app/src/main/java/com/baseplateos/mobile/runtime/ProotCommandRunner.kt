@@ -155,7 +155,7 @@ class ProotCommandRunner(private val runtime: RuntimeManager) {
     companion object {
         const val DEFAULT_TIMEOUT_MS = 30_000L
         private const val MAX_COMMAND_LENGTH = 4_096
-        private const val MAX_TIMEOUT_MS = 300_000L
+        private const val MAX_TIMEOUT_MS = 1_200_000L
         private const val MAX_OUTPUT_BYTES = 128 * 1024
         private const val OUTPUT_DRAIN_TIMEOUT_MS = 2_000L
         private const val PROCESS_CLEANUP_TIMEOUT_MS = 2_000L
