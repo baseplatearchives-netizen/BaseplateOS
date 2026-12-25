@@ -356,6 +356,9 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         view.setTextSize(12)
         view.setTypeface(android.graphics.Typeface.MONOSPACE)
         view.attachSession(session)
+        view.isFocusable = true
+        view.isFocusableInTouchMode = true
+        view.requestFocus()
     }
 
     fun detachDesktopTerminalView(view: TerminalView) {
