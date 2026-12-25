@@ -78,7 +78,9 @@ class RuntimeManager(context: Context) {
     private fun isValidRootfs(directory: File): Boolean =
         File(directory, "etc/debian_version").isFile &&
             File(directory, ".baseplate-image.json").isFile &&
-            (File(directory, "bin").exists() || File(directory, "usr/bin").isDirectory)
+            File(directory, "bin/sh").isFile &&
+            File(directory, "usr/bin/env").isFile &&
+            File(directory, "usr/bin/apt-get").isFile
 
     private fun deleteTreeWithoutFollowingLinks(file: File) {
         val path = file.toPath()
@@ -96,7 +98,10 @@ class RuntimeManager(context: Context) {
         val version = if (File(rootfsDirectory, "etc/debian_version").isFile) {
             runCatching { File(rootfsDirectory, "etc/debian_version").readText().trim() }.getOrNull()
         } else null
-        val installed = version != null && imageMarker.isFile
+        val installed = version != null && imageMarker.isFile &&
+            File(rootfsDirectory, "bin/sh").isFile &&
+            File(rootfsDirectory, "usr/bin/env").isFile &&
+            File(rootfsDirectory, "usr/bin/apt-get").isFile
         val requiredNative = listOf(proot, prootLoader, tallocLibrary, shmemLibrary)
         val missing = requiredNative.filterNot { it.isFile && it.canRead() }.map { it.name }
         val executableFilesReady = proot.canExecute() && prootLoader.canExecute()
