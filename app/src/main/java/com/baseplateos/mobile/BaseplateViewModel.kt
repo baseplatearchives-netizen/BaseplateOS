@@ -505,6 +505,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                     validationResult.exitCode == 0 &&
                     !validationResult.timedOut &&
                     !validationResult.cancelled
+                val validationOutput = validationResult?.output.orEmpty()
                 val aptOutput = synchronized(liveOutput) { liveOutput.toString() }
                 val expiredRepositoryMetadata =
                     aptOutput.contains("Release file", ignoreCase = true) &&
@@ -528,7 +529,12 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                             "LXQt desktop installed. You can now start Desktop."
                         } else null,
                         desktopInstallOutput = synchronized(liveOutput) {
-                            liveOutput.toString().takeLast(MAX_DESKTOP_OUTPUT_CHARS) +
+                            (
+                                liveOutput.toString() +
+                                    if (aptInstallSucceeded && !success && validationOutput.isNotBlank()) {
+                                        "\n\nDesktop validation:\n" + validationOutput
+                                    } else ""
+                                ).takeLast(MAX_DESKTOP_OUTPUT_CHARS) +
                                 "\n\n" + when {
                                     result.cancelled -> "Installation cancelled."
                                     result.timedOut -> "Installation timed out."
@@ -703,6 +709,23 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 desktopPassword = null,
                 notice = "Stopping LXQt and its display bridge..."
             )
+        }
+
+        viewModelScope.launch {
+            delay(3_200L)
+            if (desktopSession === session) {
+                desktopSession = null
+                desktopClient = null
+                terminateInteractiveSession(session, graceful = false)
+                _state.update {
+                    it.copy(
+                        desktopRunning = false,
+                        desktopReady = false,
+                        desktopPassword = null,
+                        notice = "Linux desktop session stopped."
+                    )
+                }
+            }
         }
     }
 
@@ -919,12 +942,274 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         const val MAX_DESKTOP_OUTPUT_CHARS = 8 * 1024
         const val DESKTOP_INSTALL_TIMEOUT_MS = 1_200_000L
 
-        const val DESKTOP_CHECK_COMMAND =
-            "command -v startlxqt >/dev/null 2>&1 && command -v pcmanfm-qt >/dev/null 2>&1 && " +
-            "command -v qterminal >/dev/null 2>&1 && command -v Xtigervnc >/dev/null 2>&1 && " +
-            "command -v websockify >/dev/null 2>&1 && command -v dbus-run-session >/dev/null 2>&1 && " +
-            "command -v tigervncpasswd >/dev/null 2>&1 && " +
-            "test -f /usr/share/novnc/vnc.html"
+        val DESKTOP_CHECK_COMMAND = """
+set -eu
+for command_name in startlxqt pcmanfm-qt qterminal Xtigervnc websockify dbus-run-session tigervncpasswd; do
+    if ! command -v "${'
+
+        const val DESKTOP_INSTALL_COMMAND =
+            "set -eu; " +
+            "echo 'Android host UTC clock:'; date -u -R; " +
+            "rm -rf /var/lib/apt/lists/*; mkdir -p /var/lib/apt/lists/partial; " +
+            "apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true " +
+            "-o Acquire::https::No-Cache=true update; " +
+            "DEBIAN_FRONTEND=noninteractive apt-get install -y " +
+            "--no-install-recommends -o Dpkg::Use-Pty=0 " +
+            "lxqt-core openbox pcmanfm-qt dbus-daemon dbus-x11 " +
+            "tigervnc-standalone-server tigervnc-tools novnc websockify " +
+            "qterminal xterm fonts-dejavu-core && apt-get clean"
+
+        val DESKTOP_SESSION_COMMAND = """
+set -eu
+umask 077
+export DISPLAY=:1
+printf "\n[BaseplateOS] Starting Linux graphical machine...\n"
+printf "[1/4] Preparing X11 runtime...\n"
+export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
+rm -f /tmp/baseplate-vnc.passwd
+mkdir -p "${'$'}XDG_RUNTIME_DIR" /tmp/.X11-unix
+chmod 700 "${'$'}XDG_RUNTIME_DIR"
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+
+PASSWORD_FILE=/tmp/baseplate-vnc.passwd
+XVNC_PID=
+LXQT_PID=
+WEBSOCKIFY_PID=
+cleanup() {
+    if [ -n "${'$'}WEBSOCKIFY_PID" ]; then kill -TERM "${'$'}WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}XVNC_PID" ]; then kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}WEBSOCKIFY_PID" ]; then wait "${'$'}WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}LXQT_PID" ]; then wait "${'$'}LXQT_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}XVNC_PID" ]; then wait "${'$'}XVNC_PID" 2>/dev/null || true; fi
+    rm -f "${'$'}PASSWORD_FILE"
+}
+trap cleanup EXIT INT TERM
+
+if [ -z "${'$'}BASEPLATE_VNC_PASSWORD" ]; then
+    echo "A temporary VNC password was not provided."
+    exit 2
+fi
+printf '%s\n' "${'$'}BASEPLATE_VNC_PASSWORD" | tigervncpasswd -f > "${'$'}PASSWORD_FILE"
+unset BASEPLATE_VNC_PASSWORD
+chmod 600 "${'$'}PASSWORD_FILE"
+
+if ! command -v Xtigervnc >/dev/null 2>&1; then
+    echo "TigerVNC server binary (Xtigervnc) is missing."
+    exit 127
+fi
+if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1; then
+    echo "LXQt or websockify is missing. Install the desktop packages first."
+    exit 127
+fi
+
+printf "[2/4] Starting virtual X11 display...\n"
+Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'$'}PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
+XVNC_PID=${'$'}!
+
+attempt=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+printf "[3/4] Starting LXQt desktop and panel...\n"
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=${'$'}!
+sleep 2
+if ! kill -0 "${'$'}LXQT_PID" 2>/dev/null; then
+    echo "LXQt exited during startup."
+    cat /tmp/baseplate-lxqt.log
+    exit 1
+fi
+
+printf "[4/4] Starting local noVNC display bridge...\n"
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
+WEBSOCKIFY_PID=${'$'}!
+attempt=0
+WEB_READY=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; then
+        echo "The noVNC web server failed to start."
+        cat /tmp/baseplate-websockify.log
+        exit 1
+    fi
+    if /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/5901" 2>/dev/null &&
+       /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/6080" 2>/dev/null; then
+        WEB_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'$'}WEB_READY" -ne 1 ]; then
+    echo "The VNC and noVNC ports did not become ready."
+    cat /tmp/baseplate-xvnc.log
+    cat /tmp/baseplate-websockify.log
+    exit 1
+fi
+
+printf '\033]0;BASEPLATE_DESKTOP_READY\007'
+wait "${'$'}WEBSOCKIFY_PID"
+        """.trimIndent()
+    }
+
+    private fun readMemory(): Pair<Long, Long> {
+        val activityManager = getApplication<Application>()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        return info.totalMem to info.availMem
+    }
+}
+}command_name" >/dev/null 2>&1; then
+        echo "Missing required desktop command: ${'
+
+        const val DESKTOP_INSTALL_COMMAND =
+            "set -eu; " +
+            "echo 'Android host UTC clock:'; date -u -R; " +
+            "rm -rf /var/lib/apt/lists/*; mkdir -p /var/lib/apt/lists/partial; " +
+            "apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true " +
+            "-o Acquire::https::No-Cache=true update; " +
+            "DEBIAN_FRONTEND=noninteractive apt-get install -y " +
+            "--no-install-recommends -o Dpkg::Use-Pty=0 " +
+            "lxqt-core openbox pcmanfm-qt dbus-daemon dbus-x11 " +
+            "tigervnc-standalone-server tigervnc-tools novnc websockify " +
+            "qterminal xterm fonts-dejavu-core && apt-get clean"
+
+        val DESKTOP_SESSION_COMMAND = """
+set -eu
+umask 077
+export DISPLAY=:1
+printf "\n[BaseplateOS] Starting Linux graphical machine...\n"
+printf "[1/4] Preparing X11 runtime...\n"
+export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
+rm -f /tmp/baseplate-vnc.passwd
+mkdir -p "${'$'}XDG_RUNTIME_DIR" /tmp/.X11-unix
+chmod 700 "${'$'}XDG_RUNTIME_DIR"
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+
+PASSWORD_FILE=/tmp/baseplate-vnc.passwd
+XVNC_PID=
+LXQT_PID=
+WEBSOCKIFY_PID=
+cleanup() {
+    if [ -n "${'$'}WEBSOCKIFY_PID" ]; then kill -TERM "${'$'}WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}XVNC_PID" ]; then kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}WEBSOCKIFY_PID" ]; then wait "${'$'}WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}LXQT_PID" ]; then wait "${'$'}LXQT_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}XVNC_PID" ]; then wait "${'$'}XVNC_PID" 2>/dev/null || true; fi
+    rm -f "${'$'}PASSWORD_FILE"
+}
+trap cleanup EXIT INT TERM
+
+if [ -z "${'$'}BASEPLATE_VNC_PASSWORD" ]; then
+    echo "A temporary VNC password was not provided."
+    exit 2
+fi
+printf '%s\n' "${'$'}BASEPLATE_VNC_PASSWORD" | tigervncpasswd -f > "${'$'}PASSWORD_FILE"
+unset BASEPLATE_VNC_PASSWORD
+chmod 600 "${'$'}PASSWORD_FILE"
+
+if ! command -v Xtigervnc >/dev/null 2>&1; then
+    echo "TigerVNC server binary (Xtigervnc) is missing."
+    exit 127
+fi
+if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1; then
+    echo "LXQt or websockify is missing. Install the desktop packages first."
+    exit 127
+fi
+
+printf "[2/4] Starting virtual X11 display...\n"
+Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'$'}PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
+XVNC_PID=${'$'}!
+
+attempt=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+printf "[3/4] Starting LXQt desktop and panel...\n"
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=${'$'}!
+sleep 2
+if ! kill -0 "${'$'}LXQT_PID" 2>/dev/null; then
+    echo "LXQt exited during startup."
+    cat /tmp/baseplate-lxqt.log
+    exit 1
+fi
+
+printf "[4/4] Starting local noVNC display bridge...\n"
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
+WEBSOCKIFY_PID=${'$'}!
+attempt=0
+WEB_READY=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; then
+        echo "The noVNC web server failed to start."
+        cat /tmp/baseplate-websockify.log
+        exit 1
+    fi
+    if /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/5901" 2>/dev/null &&
+       /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/6080" 2>/dev/null; then
+        WEB_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'$'}WEB_READY" -ne 1 ]; then
+    echo "The VNC and noVNC ports did not become ready."
+    cat /tmp/baseplate-xvnc.log
+    cat /tmp/baseplate-websockify.log
+    exit 1
+fi
+
+printf '\033]0;BASEPLATE_DESKTOP_READY\007'
+wait "${'$'}WEBSOCKIFY_PID"
+        """.trimIndent()
+    }
+
+    private fun readMemory(): Pair<Long, Long> {
+        val activityManager = getApplication<Application>()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        return info.totalMem to info.availMem
+    }
+}
+}command_name"
+        exit 1
+    fi
+done
+if [ ! -f /usr/share/novnc/vnc.html ]; then
+    echo "Missing noVNC client file: /usr/share/novnc/vnc.html"
+    exit 1
+fi
+echo "All required Linux desktop components are installed."
+        """.trimIndent()
 
         const val DESKTOP_INSTALL_COMMAND =
             "set -eu; " +
