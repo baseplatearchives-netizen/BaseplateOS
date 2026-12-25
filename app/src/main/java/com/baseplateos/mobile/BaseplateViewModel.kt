@@ -336,6 +336,20 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         return session
     }
 
+    fun attachDesktopTerminalView(view: TerminalView) {
+        val session = desktopSession ?: return
+        val client = desktopClient ?: return
+        if (!session.isRunning) return
+        client.attachView(view)
+        view.setTextSize(12)
+        view.setTypeface(android.graphics.Typeface.MONOSPACE)
+        view.attachSession(session)
+    }
+
+    fun detachDesktopTerminalView(view: TerminalView) {
+        desktopClient?.detachView(view)
+    }
+
     fun attachTerminalView(view: TerminalView, session: TerminalSession) {
         val client = terminalClient ?: return
         if (interactiveSession !== session) return
@@ -902,6 +916,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 set -eu
 umask 077
 export DISPLAY=:1
+printf '\n[BaseplateOS] Starting Linux graphical machine...\n'
+printf '[1/4] Preparing X11 runtime...\n'
 export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
 mkdir -p "${'$'}XDG_RUNTIME_DIR" /tmp/.X11-unix
 chmod 700 "${'$'}XDG_RUNTIME_DIR"
@@ -958,6 +974,7 @@ if [ ! -S /tmp/.X11-unix/X1 ]; then
     exit 1
 fi
 
+printf '[3/4] Starting LXQt desktop and panel...\n'
 dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
 LXQT_PID=${'$'}!
 sleep 2
@@ -967,6 +984,7 @@ if ! kill -0 "${'$'}LXQT_PID" 2>/dev/null; then
     exit 1
 fi
 
+printf '[4/4] Starting local noVNC display bridge...\n'
 websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
 WEBSOCKIFY_PID=${'$'}!
 attempt=0
