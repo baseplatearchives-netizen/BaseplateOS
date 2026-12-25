@@ -35,7 +35,7 @@ The current Android build is the first runtime target for BaseplateOS:
 4. The interactive terminal uses a PTY, a native PTY helper and an ANSI-capable terminal view.
 5. BaseplateOS owns the system shell, runtime status, files view, package interface and Linux process controls.
 
-This does **not** replace Android, flash a ROM, or boot independently. A graphical Linux desktop, GPU acceleration, x86 emulation and PC-game compatibility are not implemented or verified yet.
+This does **not** replace Android, flash a ROM, or boot independently. An experimental X11 desktop path (LXQt + TigerVNC + noVNC) is present in the engineering branch, but it still requires physical-device validation. GPU acceleration, x86 emulation and PC-game compatibility are not verified.
 
 Read:
 - [Architecture](docs/ARCHITECTURE.md)
@@ -56,7 +56,7 @@ Read:
 | Terminal keyboard and control keys | Implemented in code; device validation pending |
 | APT live output and package inventory | Implemented in code; device validation pending |
 | Linux process/session cancellation | Implemented for tracked command and PTY process group; descendant cleanup still needs device testing |
-| Graphical Linux desktop bridge | Not implemented |
+| Experimental LXQt/X11 desktop via TigerVNC + noVNC | Implemented in code; physical-device validation pending |
 | GPU acceleration / PC gaming | Not verified; no compatibility promises |
 | Bootable independent OS image | Not implemented |
 
@@ -72,6 +72,6 @@ Linux work is not intended to run as an always-on background service. The runtim
 
 GitHub Actions verifies pinned Termux keyring objects and signed repository metadata, checks package sizes and SHA-256 values, verifies native ELF architecture, compiles Kotlin, runs JVM tests and assembles an ARM64 debug APK. The APK is uploaded as a short-lived workflow artifact for testing; it is not a production-signed release.
 
-These checks do not replace installing and testing on the target phone. The first APK should be treated as an engineering build.
+These checks do not replace installing and testing on the target phone. The APK is an unsigned debug engineering build. Do not treat it as a production release or daily-driver OS.
 
 A Debian ARM64 filesystem and PRoot do not automatically provide desktop graphics, x86 compatibility, GPU acceleration, Roblox compatibility or PC-game support. Those require independent display, input, graphics and compatibility layers, followed by device-specific testing.

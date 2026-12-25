@@ -16,7 +16,7 @@ The current build does not replace Android, modify the boot image, request root,
 6. **Non-interactive command supervisor** — a process lease for the single active command, bounded output, maximum duration, live output callbacks and cancellation.
 7. **Interactive terminal** — Termux's Apache-2.0-exception terminal-view / terminal-emulator modules. A PTY child is created by the native helper, the shell runs inside PRoot, and the terminal view renders ANSI output and routes Android keyboard input.
 8. **Package layer** — APT update, search, install, remove and installed-package inventory; operation output is streamed into the App Center.
-9. **Display bridge** — an embedded Wayland compositor and Android Surface/input bridge for graphical Linux applications. This remains future work; see [Graphical Desktop Engineering Plan](GRAPHICS_DESKTOP.md).
+9. **Experimental graphical desktop** — LXQt + Openbox on a TigerVNC X11 display, exposed to an embedded Android WebView through noVNC/websockify. This is a software-rendered compatibility path, not a native Wayland compositor; physical-device validation remains required.
 10. **Compatibility layer** — device-specific testing for graphical apps and games. This remains future work.
 
 ## Runtime storage
@@ -105,10 +105,12 @@ The keyring source commit and each key-file Git blob object ID are pinned in the
 - [ ] Validate Debian installation and PRoot execution on physical ARM64 Android devices.
 - [ ] Verify PTY keyboard, resize, terminal signals and process cleanup on Android 15/OEM firmware.
 - [ ] Test package install/remove/recovery on the device.
-- [ ] Implement an embedded Wayland display bridge and touch/keyboard/mouse input.
+- [x] Experimental LXQt/X11 desktop path using TigerVNC, noVNC and an embedded WebView.
+- [ ] Validate touch/keyboard/mouse input, desktop windows, lifecycle and memory use on physical Android devices.
+- [ ] Consider a native Wayland/Surface bridge only after measuring the current X11 path.
 - [ ] Test GPU and graphical application compatibility per device.
 - [ ] Research a bootable independent BaseplateOS target as a separate engineering project.
 
 ## Honest compatibility boundary
 
-A Debian ARM64 userspace and PRoot can run command-line Linux software only when the Android-compatible runtime works on the device. A PTY adds interactive input/output and terminal emulation, but it does not provide a graphical desktop or GPU acceleration. Those require a separate compositor, display/input bridge and hardware-specific validation.
+A Debian ARM64 userspace and PRoot can run command-line Linux software only when the Android-compatible runtime works on the device. The current X11-over-VNC path provides a graphical display bridge in code, but it is experimental and software-rendered. Successful compilation does not establish working touch, keyboard, window management or acceptable performance on a particular phone.

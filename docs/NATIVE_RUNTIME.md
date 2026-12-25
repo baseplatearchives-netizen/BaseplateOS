@@ -111,10 +111,10 @@ Still required:
 2. Check terminal keyboard input, escape sequences, resize and terminal programs on Android 15/OEM firmware.
 3. Confirm process-group cleanup for real guest processes, including apps that spawn child sessions.
 4. Test APT update, install, remove, interrupted operations and package-database recovery on the target phone.
-5. Implement the graphical display/input bridge before promising Linux GUI applications.
+5. Validate the experimental LXQt/X11 + TigerVNC + noVNC bridge on physical devices before promising Linux GUI application compatibility.
 6. Test graphics, GPU acceleration, audio and game compatibility per device.
 7. Review/rotate the pinned Termux repository keyring when upstream keys change.
 
 ## Graphics and games
 
-PRoot and a PTY do not create a graphical Linux desktop. BaseplateOS still needs a native Wayland compositor or a separate X11 server, a bridge to Android surfaces/input, and a device-tested graphics path. See [Graphical Desktop Engineering Plan](GRAPHICS_DESKTOP.md).
+PRoot and a PTY alone do not create a graphical Linux desktop. The engineering branch now includes an experimental X11-over-TigerVNC/noVNC path. It remains software-rendered and needs device validation for input, app windows, lifecycle and performance. A native Wayland/Surface bridge remains a possible later improvement.
