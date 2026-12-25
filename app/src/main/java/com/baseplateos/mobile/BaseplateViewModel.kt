@@ -944,7 +944,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
         const val DESKTOP_CHECK_COMMAND =
             "set -eu; " +
-            "for command_name in startlxqt pcmanfm-qt qterminal Xtigervnc websockify dbus-run-session tigervncpasswd; do " +
+            "for command_name in startlxqt lxqt-panel openbox xsetroot pcmanfm-qt qterminal Xtigervnc websockify dbus-run-session tigervncpasswd; do " +
             "if ! command -v \"\$command_name\" >/dev/null 2>&1; then " +
             "echo \"Missing required desktop command: \$command_name\"; exit 1; fi; done; " +
             "test -f /usr/share/novnc/vnc.html || { echo \"Missing noVNC client: /usr/share/novnc/vnc.html\"; exit 1; }; " +
@@ -960,12 +960,18 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             "--no-install-recommends -o Dpkg::Use-Pty=0 " +
             "lxqt-core openbox pcmanfm-qt dbus-daemon dbus-x11 " +
             "tigervnc-standalone-server tigervnc-tools novnc websockify " +
-            "qterminal xterm fonts-dejavu-core && apt-get clean"
+            "qterminal xterm x11-xserver-utils fonts-dejavu-core && apt-get clean"
 
         val DESKTOP_SESSION_COMMAND = """
 set -eu
 umask 077
 export DISPLAY=:1
+export XDG_CURRENT_DESKTOP=LXQt
+export XDG_SESSION_DESKTOP=lxqt
+export XDG_SESSION_TYPE=x11
+export DESKTOP_SESSION=LXQt
+export QT_QPA_PLATFORM=xcb
+export GDK_BACKEND=x11
 printf "\n[BaseplateOS] Starting Linux graphical machine...\n"
 printf "[1/4] Preparing X11 runtime...\n"
 export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
@@ -1026,15 +1032,293 @@ if [ ! -S /tmp/.X11-unix/X1 ]; then
     exit 1
 fi
 
-printf "[3/4] Starting LXQt desktop and panel...\n"
+printf "[3/4] Starting LXQt desktop, window manager and panel...\n"
 dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 2
-if ! kill -0 "${'$'}LXQT_PID" 2>/dev/null; then
-    echo "LXQt exited during startup."
+LXQT_PID=${'
+printf "[4/4] Starting local noVNC display bridge...\n"
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
+WEBSOCKIFY_PID=${'$'}!
+attempt=0
+WEB_READY=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; then
+        echo "The noVNC web server failed to start."
+        cat /tmp/baseplate-websockify.log
+        exit 1
+    fi
+    if /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/5901" 2>/dev/null &&
+       /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/6080" 2>/dev/null; then
+        WEB_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'$'}WEB_READY" -ne 1 ]; then
+    echo "The VNC and noVNC ports did not become ready."
+    cat /tmp/baseplate-xvnc.log
+    cat /tmp/baseplate-websockify.log
+    exit 1
+fi
+
+printf '\033]0;BASEPLATE_DESKTOP_READY\007'
+# Keep the session alive only while every core desktop process is alive.
+# If LXQt, VNC, or websockify exits, terminate the session instead of
+# leaving the Android UI connected to a blank or frozen display.
+while kill -0 "${'$'}XVNC_PID" 2>/dev/null &&
+      kill -0 "${'$'}LXQT_PID" 2>/dev/null &&
+      kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; do
+    sleep 1
+done
+echo "A required graphical desktop process exited. Recent service logs:"
+cat /tmp/baseplate-xvnc.log 2>/dev/null || true
+cat /tmp/baseplate-lxqt.log 2>/dev/null || true
+cat /tmp/baseplate-websockify.log 2>/dev/null || true
+exit 1
+        """.trimIndent()
+    }
+
+    private fun readMemory(): Pair<Long, Long> {
+        val activityManager = getApplication<Application>()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        return info.totalMem to info.availMem
+    }
+}
+}!
+attempt=0
+LXQT_READY=0
+while [ "${'
+printf "[4/4] Starting local noVNC display bridge...\n"
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
+WEBSOCKIFY_PID=${'$'}!
+attempt=0
+WEB_READY=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; then
+        echo "The noVNC web server failed to start."
+        cat /tmp/baseplate-websockify.log
+        exit 1
+    fi
+    if /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/5901" 2>/dev/null &&
+       /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/6080" 2>/dev/null; then
+        WEB_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'$'}WEB_READY" -ne 1 ]; then
+    echo "The VNC and noVNC ports did not become ready."
+    cat /tmp/baseplate-xvnc.log
+    cat /tmp/baseplate-websockify.log
+    exit 1
+fi
+
+printf '\033]0;BASEPLATE_DESKTOP_READY\007'
+# Keep the session alive only while every core desktop process is alive.
+# If LXQt, VNC, or websockify exits, terminate the session instead of
+# leaving the Android UI connected to a blank or frozen display.
+while kill -0 "${'$'}XVNC_PID" 2>/dev/null &&
+      kill -0 "${'$'}LXQT_PID" 2>/dev/null &&
+      kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; do
+    sleep 1
+done
+echo "A required graphical desktop process exited. Recent service logs:"
+cat /tmp/baseplate-xvnc.log 2>/dev/null || true
+cat /tmp/baseplate-lxqt.log 2>/dev/null || true
+cat /tmp/baseplate-websockify.log 2>/dev/null || true
+exit 1
+        """.trimIndent()
+    }
+
+    private fun readMemory(): Pair<Long, Long> {
+        val activityManager = getApplication<Application>()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        return info.totalMem to info.availMem
+    }
+}
+}attempt" -lt 80 ]; do
+    if ! kill -0 "${'
+printf "[4/4] Starting local noVNC display bridge...\n"
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
+WEBSOCKIFY_PID=${'$'}!
+attempt=0
+WEB_READY=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; then
+        echo "The noVNC web server failed to start."
+        cat /tmp/baseplate-websockify.log
+        exit 1
+    fi
+    if /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/5901" 2>/dev/null &&
+       /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/6080" 2>/dev/null; then
+        WEB_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'$'}WEB_READY" -ne 1 ]; then
+    echo "The VNC and noVNC ports did not become ready."
+    cat /tmp/baseplate-xvnc.log
+    cat /tmp/baseplate-websockify.log
+    exit 1
+fi
+
+printf '\033]0;BASEPLATE_DESKTOP_READY\007'
+# Keep the session alive only while every core desktop process is alive.
+# If LXQt, VNC, or websockify exits, terminate the session instead of
+# leaving the Android UI connected to a blank or frozen display.
+while kill -0 "${'$'}XVNC_PID" 2>/dev/null &&
+      kill -0 "${'$'}LXQT_PID" 2>/dev/null &&
+      kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; do
+    sleep 1
+done
+echo "A required graphical desktop process exited. Recent service logs:"
+cat /tmp/baseplate-xvnc.log 2>/dev/null || true
+cat /tmp/baseplate-lxqt.log 2>/dev/null || true
+cat /tmp/baseplate-websockify.log 2>/dev/null || true
+exit 1
+        """.trimIndent()
+    }
+
+    private fun readMemory(): Pair<Long, Long> {
+        val activityManager = getApplication<Application>()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        return info.totalMem to info.availMem
+    }
+}
+}LXQT_PID" 2>/dev/null; then
+        echo "LXQt session exited during startup."
+        cat /tmp/baseplate-lxqt.log
+        exit 1
+    fi
+    if pgrep -x lxqt-panel >/dev/null 2>&1 && pgrep -x openbox >/dev/null 2>&1; then
+        LXQT_READY=1
+        break
+    fi
+    attempt=${'
+printf "[4/4] Starting local noVNC display bridge...\n"
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
+WEBSOCKIFY_PID=${'$'}!
+attempt=0
+WEB_READY=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; then
+        echo "The noVNC web server failed to start."
+        cat /tmp/baseplate-websockify.log
+        exit 1
+    fi
+    if /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/5901" 2>/dev/null &&
+       /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/6080" 2>/dev/null; then
+        WEB_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'$'}WEB_READY" -ne 1 ]; then
+    echo "The VNC and noVNC ports did not become ready."
+    cat /tmp/baseplate-xvnc.log
+    cat /tmp/baseplate-websockify.log
+    exit 1
+fi
+
+printf '\033]0;BASEPLATE_DESKTOP_READY\007'
+# Keep the session alive only while every core desktop process is alive.
+# If LXQt, VNC, or websockify exits, terminate the session instead of
+# leaving the Android UI connected to a blank or frozen display.
+while kill -0 "${'$'}XVNC_PID" 2>/dev/null &&
+      kill -0 "${'$'}LXQT_PID" 2>/dev/null &&
+      kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; do
+    sleep 1
+done
+echo "A required graphical desktop process exited. Recent service logs:"
+cat /tmp/baseplate-xvnc.log 2>/dev/null || true
+cat /tmp/baseplate-lxqt.log 2>/dev/null || true
+cat /tmp/baseplate-websockify.log 2>/dev/null || true
+exit 1
+        """.trimIndent()
+    }
+
+    private fun readMemory(): Pair<Long, Long> {
+        val activityManager = getApplication<Application>()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        return info.totalMem to info.availMem
+    }
+}
+}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'
+printf "[4/4] Starting local noVNC display bridge...\n"
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
+WEBSOCKIFY_PID=${'$'}!
+attempt=0
+WEB_READY=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; then
+        echo "The noVNC web server failed to start."
+        cat /tmp/baseplate-websockify.log
+        exit 1
+    fi
+    if /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/5901" 2>/dev/null &&
+       /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/6080" 2>/dev/null; then
+        WEB_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'$'}WEB_READY" -ne 1 ]; then
+    echo "The VNC and noVNC ports did not become ready."
+    cat /tmp/baseplate-xvnc.log
+    cat /tmp/baseplate-websockify.log
+    exit 1
+fi
+
+printf '\033]0;BASEPLATE_DESKTOP_READY\007'
+# Keep the session alive only while every core desktop process is alive.
+# If LXQt, VNC, or websockify exits, terminate the session instead of
+# leaving the Android UI connected to a blank or frozen display.
+while kill -0 "${'$'}XVNC_PID" 2>/dev/null &&
+      kill -0 "${'$'}LXQT_PID" 2>/dev/null &&
+      kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; do
+    sleep 1
+done
+echo "A required graphical desktop process exited. Recent service logs:"
+cat /tmp/baseplate-xvnc.log 2>/dev/null || true
+cat /tmp/baseplate-lxqt.log 2>/dev/null || true
+cat /tmp/baseplate-websockify.log 2>/dev/null || true
+exit 1
+        """.trimIndent()
+    }
+
+    private fun readMemory(): Pair<Long, Long> {
+        val activityManager = getApplication<Application>()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        return info.totalMem to info.availMem
+    }
+}
+}LXQT_READY" -ne 1 ]; then
+    echo "LXQt did not start its panel and Openbox window manager."
+    echo "Processes currently running:"
+    ps -ef | grep -E 'lxqt|openbox|Xvnc' | grep -v grep || true
     cat /tmp/baseplate-lxqt.log
     exit 1
 fi
+# Set a visible X11 pointer cursor instead of leaving the default root cursor.
+xsetroot -cursor_name left_ptr
 
 printf "[4/4] Starting local noVNC display bridge...\n"
 websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
