@@ -581,7 +581,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     fun stopDesktop() {
         val session = desktopSession
         if (session == null) {
-            _state.update { it.copy(desktopRunning = false) }
+            _state.update { it.copy(desktopRunning = false, desktopPassword = "") }
             return
         }
         if (session.isRunning) {
@@ -1026,7 +1026,7 @@ websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
 }XDG_RUNTIME_DIR"
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 VNC_PASSWORD_FILE=/tmp/baseplate-vnc.pass
-printf '%s\\n' '__BASEPLATE_VNC_PASSWORD__' | tigervncpasswd -f > "${'
+printf '%s\n' '__BASEPLATE_VNC_PASSWORD__' | tigervncpasswd -f > "${'
 
 if ! command -v Xtigervnc >/dev/null 2>&1; then
     echo "TigerVNC server binary (Xtigervnc) is missing."
