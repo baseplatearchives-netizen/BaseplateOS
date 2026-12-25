@@ -2,6 +2,8 @@ package com.baseplateos.mobile
 
 import android.os.Bundle
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebSettings
 import android.webkit.WebResourceRequest
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -809,16 +812,10 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
         state.runtime?.prootAvailable == true
     var confirmInstall by remember { mutableStateOf(false) }
     var desktopWebView by remember { mutableStateOf<WebView?>(null) }
-    var connectReady by remember(state.desktopGeneration, state.desktopRunning) {
-        mutableStateOf(false)
-    }
-
-    LaunchedEffect(state.desktopGeneration, state.desktopRunning) {
-        connectReady = false
-        if (state.desktopRunning) {
-            delay(2_000)
-            connectReady = true
-        }
+    val desktopContentModifier = if (state.desktopRunning) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
     }
 
     DisposableEffect(Unit) {
@@ -834,7 +831,7 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(desktopContentModifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -843,8 +840,13 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
             Column(Modifier.weight(1f)) {
                 Text("Linux Desktop", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    if (state.desktopRunning) "LXQt · local VNC session" else "Lightweight LXQt environment",
-                    color = if (state.desktopRunning) Good else Muted,
+                    when {
+                        state.desktopReady -> "LXQt · display connected"
+                        state.desktopRunning -> "Starting Linux display…"
+                        state.desktopInstalled -> "Lightweight LXQt environment"
+                        else -> "Optional graphical environment"
+                    },
+                    color = if (state.desktopReady) Good else Muted,
                     fontSize = 11.sp
                 )
             }
@@ -853,7 +855,7 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
             } else if (state.desktopInstalled && !state.desktopInstalling) {
                 Button(
                     onClick = { model.startDesktop() },
-                    enabled = runtimeReady && !state.packageBusy && !state.terminalBusy,
+                    enabled = runtimeReady && !state.packageBusy && !state.terminalBusy && !state.isPreparing,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
                 ) { Text("Start") }
             }
@@ -865,7 +867,7 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
             !runtimeReady -> InfoCard(
                 "DEBIAN NOT READY",
                 if (state.runtime?.debianInstalled != true) {
-                    "Install Debian ARM64 before adding the graphical desktop."
+                    "Install Debian ARM64 first. The Desktop option also includes the Linux terminal."
                 } else {
                     "The ARM64 PRoot runtime is not ready. Refresh System status and check the native files."
                 }
@@ -877,16 +879,17 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
                     color = Accent,
                     trackColor = PanelRaised
                 )
-                Text("Installing LXQt, TigerVNC and noVNC…", color = Color.White, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("Installing LXQt and the graphical display…", color = Color.White, fontSize = 12.sp)
                 Text(
-                    "This is an optional first-time download. Keep BaseplateOS open while APT installs the desktop.",
+                    "Refreshing Debian's package metadata, then installing the desktop and display bridge.",
                     color = Muted,
                     fontSize = 10.sp,
                     lineHeight = 14.sp
                 )
                 Spacer(Modifier.height(8.dp))
                 Card(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 250.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF090C12))
                 ) {
                     Text(
@@ -895,39 +898,72 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.sp,
                         lineHeight = 12.sp,
-                        modifier = Modifier.padding(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp)
                     )
                 }
-                OutlinedButton(onClick = { model.cancelLinuxOperation() }) { Text("Cancel installation") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { model.cancelLinuxOperation() }) {
+                    Text("Cancel installation")
+                }
             }
 
             state.desktopRunning -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            desktopWebView?.requestFocus()
-                            val input = context.getSystemService(Context.INPUT_METHOD_SERVICE)
-                                as? InputMethodManager
-                            desktopWebView?.let {
-                                input?.showSoftInput(it, InputMethodManager.SHOW_IMPLICIT)
+                if (state.desktopReady) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                desktopWebView?.requestFocus()
+                                val input = context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                                    as? InputMethodManager
+                                desktopWebView?.let {
+                                    input?.showSoftInput(it, InputMethodManager.SHOW_IMPLICIT)
+                                }
+                            }
+                        ) { Text("Keyboard") }
+                        OutlinedButton(onClick = { desktopWebView?.reload() }) { Text("Reconnect") }
+                    }
+
+                    state.desktopPassword?.let { password ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Panel)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("LOCAL DESKTOP PASSWORD", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    Text(password, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                            as? ClipboardManager
+                                        clipboard?.setPrimaryClip(
+                                            ClipData.newPlainText("BaseplateOS desktop password", password)
+                                        )
+                                    }
+                                ) { Text("Copy") }
                             }
                         }
-                    ) { Text("Keyboard") }
-                    OutlinedButton(onClick = { desktopWebView?.reload() }) { Text("Reconnect") }
-                    Text("1280 × 720 · 16-bit", color = Muted, fontSize = 10.sp)
-                }
-                Text(
-                    "The graphical desktop is running locally inside BaseplateOS.",
-                    color = Good,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(6.dp))
-                if (connectReady) {
+                        Text(
+                            "Enter this temporary password in the noVNC connection prompt. It is cleared when Desktop stops.",
+                            color = Muted,
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
+
+                    Spacer(Modifier.height(6.dp))
                     AndroidView(
                         factory = { viewContext ->
                             WebView(viewContext).apply {
@@ -973,7 +1009,13 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator(color = Accent)
                             Spacer(Modifier.height(10.dp))
-                            Text("Starting the Linux display…", color = Muted, fontSize = 12.sp)
+                            Text("Starting X11, LXQt and the local noVNC server…", color = Muted, fontSize = 12.sp)
+                            Text(
+                                "The desktop will appear here after all three components are ready.",
+                                color = Muted,
+                                fontSize = 10.sp,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
                         }
                     }
                 }
@@ -982,36 +1024,52 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
             !state.desktopInstalled -> {
                 InfoCard(
                     "OPTIONAL LINUX DESKTOP",
-                    "BaseplateOS will install LXQt, a lightweight desktop, plus a private local display bridge. It can download and unpack hundreds of megabytes. This uses Debian's app-private storage and does not need root or broad Android file permissions."
+                    "Installs LXQt, a file manager, QTerminal, TigerVNC and noVNC into the existing Debian system. The desktop runs locally in BaseplateOS; it is not a separate Android app."
                 )
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { confirmInstall = true },
-                    enabled = !state.packageBusy && !state.terminalBusy,
+                    enabled = !state.packageBusy && !state.terminalBusy && !state.isPreparing,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
-                ) { Text("Install LXQt Desktop") }
+                ) { Text(if (state.desktopInstallOutput.isNotBlank()) "Retry Desktop Install" else "Install LXQt Desktop") }
+
                 if (state.desktopInstallOutput.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(state.desktopInstallOutput.takeLast(900), color = Muted, fontSize = 9.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 250.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF090C12))
+                    ) {
+                        Text(
+                            state.desktopInstallOutput.takeLast(7_000),
+                            color = Muted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            lineHeight = 12.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(10.dp)
+                        )
+                    }
                 }
             }
 
             else -> {
                 InfoCard(
                     "LXQT READY",
-                    "The graphical packages are installed. Start the desktop to open the Linux workspace inside BaseplateOS."
+                    "The graphical packages passed the installation check. Start Desktop to launch the X11 display and local noVNC bridge."
                 )
                 Button(
                     onClick = { model.startDesktop() },
-                    enabled = !state.packageBusy && !state.terminalBusy,
+                    enabled = !state.packageBusy && !state.terminalBusy && !state.isPreparing,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
                 ) { Text("Start Desktop") }
             }
         }
 
         state.desktopError?.let {
-            Spacer(Modifier.height(6.dp))
-            Text(it, color = Color(0xFFFF9B9B), fontSize = 10.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(it, color = Color(0xFFFF9B9B), fontSize = 11.sp, lineHeight = 15.sp)
         }
         if (!state.notice.isNullOrBlank() && !state.desktopInstalling) {
             Text(state.notice, color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 5.dp))
@@ -1024,7 +1082,7 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
             title = { Text("Install LXQt Desktop?") },
             text = {
                 Text(
-                    "This adds the LXQt desktop, TigerVNC and noVNC packages to Debian. It may use a significant amount of storage and downloads over the Internet. Nothing is installed as an Android app."
+                    "This adds LXQt, a Linux file manager and terminal, TigerVNC and noVNC to your existing Debian installation. It may download several hundred megabytes. A temporary password protects the local desktop session."
                 )
             },
             confirmButton = {
@@ -1039,7 +1097,6 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
         )
     }
 }
-
 @Composable
 private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
     var query by remember { mutableStateOf("") }
