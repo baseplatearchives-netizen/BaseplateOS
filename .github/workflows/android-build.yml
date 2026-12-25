@@ -1,4 +1,4 @@
-name: Android Compile Check
+name: Android Build and Test
 
 on:
   push:
@@ -10,7 +10,7 @@ on:
       - main
 
 concurrency:
-  group: \${{ github.workflow }}-\${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -48,5 +48,22 @@ jobs:
       - name: Fetch and verify ARM64 PRoot engine
         run: bash scripts/proot/fetch-termux-engine.sh
 
-      - name: Compile and run JVM tests (no APK packaging)
+      - name: Compile Kotlin and run JVM tests
         run: gradle :app:testDebugUnitTest --stacktrace
+
+      - name: Assemble ARM64 debug APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Verify APK output
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          file app/build/outputs/apk/debug/app-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BaseplateOS-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
