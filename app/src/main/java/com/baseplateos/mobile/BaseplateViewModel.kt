@@ -157,11 +157,12 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun installDebian() {
+    fun installDebian(installDesktopAfter: Boolean = false) {
         if (_state.value.isInstalling || _state.value.isPreparing ||
             _state.value.packageBusy || _state.value.terminalBusy || commandRunner.hasActiveProcess()
         ) return
         viewModelScope.launch {
+            var installedSuccessfully = false
             _state.update {
                 it.copy(
                     isInstalling = true,
@@ -184,6 +185,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
                 val result = installer.install()
+                installedSuccessfully = true
                 val status = withContext(Dispatchers.IO) { runtimeManager.status() }
                 _state.update {
                     it.copy(
@@ -208,6 +210,18 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                         appStorageAvailableBytes = status.availableBytes,
                         isInstalling = false
                     )
+                }
+            }
+
+            if (installedSuccessfully && installDesktopAfter) {
+                if (_state.value.runtime?.prootAvailable == true) {
+                    installDesktopEnvironment()
+                } else {
+                    _state.update {
+                        it.copy(
+                            desktopError = "Debian was installed, but the native PRoot runtime is not ready. Refresh System and try installing Desktop again."
+                        )
+                    }
                 }
             }
         }
