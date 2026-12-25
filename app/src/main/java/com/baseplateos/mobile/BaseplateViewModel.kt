@@ -1067,6 +1067,7 @@ printf '\033]0;BASEPLATE_DESKTOP_READY\007'
 # If LXQt, VNC, or websockify exits, terminate the session instead of
 # leaving the Android UI connected to a blank or frozen display.
 while kill -0 "${'
+        """.trimIndent()
     }
 
     private fun readMemory(): Pair<Long, Long> {
@@ -1079,6 +1080,7 @@ while kill -0 "${'
 }
 }XVNC_PID" 2>/dev/null &&
       kill -0 "${'
+        """.trimIndent()
     }
 
     private fun readMemory(): Pair<Long, Long> {
@@ -1091,6 +1093,7 @@ while kill -0 "${'
 }
 }LXQT_PID" 2>/dev/null &&
       kill -0 "${'
+        """.trimIndent()
     }
 
     private fun readMemory(): Pair<Long, Long> {
