@@ -815,32 +815,22 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
 }
 
 @Composable
-private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
-    val context = LocalContext.current
+@Composable
+private fun DesktopScreen(
+    state: LauncherState,
+    model: BaseplateViewModel,
+    onPowerOff: () -> Unit
+) {
+    if (state.desktopRunning) {
+        RunningDesktopScreen(state, model, onPowerOff)
+        return
+    }
+
+    var confirmInstall by remember { mutableStateOf(false) }
     val runtimeReady = state.runtime?.debianInstalled == true &&
         state.runtime?.prootAvailable == true
-    var confirmInstall by remember { mutableStateOf(false) }
-    var desktopWebView by remember { mutableStateOf<WebView?>(null) }
-    val desktopContentModifier = if (state.desktopRunning) {
-        Modifier.fillMaxSize()
-    } else {
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-    }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            desktopWebView?.let { view ->
-                runCatching {
-                    view.stopLoading()
-                    view.loadUrl("about:blank")
-                    view.destroy()
-                }
-            }
-            desktopWebView = null
-        }
-    }
-
-    Column(desktopContentModifier) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -848,29 +838,18 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text("Linux Desktop", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    when {
-                        state.desktopReady -> "LXQt · display connected"
-                        state.desktopRunning -> "Starting Linux display…"
-                        state.desktopInstalled -> "Lightweight LXQt environment"
-                        else -> "Optional graphical environment"
-                    },
-                    color = if (state.desktopReady) Good else Muted,
-                    fontSize = 11.sp
-                )
+                Text("Lightweight LXQt environment", color = Muted, fontSize = 11.sp)
             }
-            if (state.desktopRunning) {
-                OutlinedButton(onClick = { model.stopDesktop() }) { Text("Stop") }
-            } else if (state.desktopInstalled && !state.desktopInstalling) {
+            if (state.desktopInstalled && !state.desktopInstalling) {
                 Button(
                     onClick = { model.startDesktop() },
                     enabled = runtimeReady && !state.packageBusy && !state.terminalBusy && !state.isPreparing,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
-                ) { Text("Start") }
+                ) { Text("Start machine") }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
 
         when {
             !runtimeReady -> InfoCard(
@@ -881,24 +860,12 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
                     "The ARM64 PRoot runtime is not ready. Refresh System status and check the native files."
                 }
             )
-
             state.desktopInstalling -> {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Accent,
-                    trackColor = PanelRaised
-                )
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Accent, trackColor = PanelRaised)
                 Spacer(Modifier.height(8.dp))
                 Text("Installing LXQt and the graphical display…", color = Color.White, fontSize = 12.sp)
-                Text(
-                    "Refreshing Debian's package metadata, then installing the desktop and display bridge.",
-                    color = Muted,
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp
-                )
-                Spacer(Modifier.height(8.dp))
                 Card(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 250.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 260.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF090C12))
                 ) {
                     Text(
@@ -907,133 +874,15 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.sp,
                         lineHeight = 12.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(10.dp)
+                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { model.cancelLinuxOperation() }) {
-                    Text("Cancel installation")
-                }
+                OutlinedButton(onClick = { model.cancelLinuxOperation() }) { Text("Cancel installation") }
             }
-
-            state.desktopRunning -> {
-                if (state.desktopReady) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                desktopWebView?.requestFocus()
-                                val input = context.getSystemService(Context.INPUT_METHOD_SERVICE)
-                                    as? InputMethodManager
-                                desktopWebView?.let {
-                                    input?.showSoftInput(it, InputMethodManager.SHOW_IMPLICIT)
-                                }
-                            }
-                        ) { Text("Keyboard") }
-                        OutlinedButton(onClick = { desktopWebView?.reload() }) { Text("Reconnect") }
-                    }
-
-                    state.desktopPassword?.let { password ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = Panel)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("LOCAL DESKTOP PASSWORD", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                    Text(password, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                            as? ClipboardManager
-                                        clipboard?.setPrimaryClip(
-                                            ClipData.newPlainText("BaseplateOS desktop password", password)
-                                        )
-                                    }
-                                ) { Text("Copy") }
-                            }
-                        }
-                        Text(
-                            "Enter this temporary password in the noVNC connection prompt. It is cleared when Desktop stops.",
-                            color = Muted,
-                            fontSize = 10.sp,
-                            lineHeight = 14.sp
-                        )
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    AndroidView(
-                        factory = { viewContext ->
-                            WebView(viewContext).apply {
-                                isFocusable = true
-                                isFocusableInTouchMode = true
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.allowFileAccess = false
-                                settings.allowContentAccess = false
-                                settings.loadsImagesAutomatically = true
-                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView,
-                                        request: WebResourceRequest
-                                    ): Boolean {
-                                        val uri = request.url
-                                        return !(uri.scheme == "http" &&
-                                            uri.host == "localhost" &&
-                                            uri.port == 6080)
-                                    }
-                                }
-                                loadUrl(
-                                    "http://localhost:6080/vnc.html?host=localhost&port=6080&autoconnect=true&resize=scale"
-                                )
-                                desktopWebView = this
-                            }
-                        },
-                        update = { view ->
-                            if (desktopWebView !== view) desktopWebView = view
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF090C12))
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(color = Accent)
-                            Spacer(Modifier.height(10.dp))
-                            Text("Starting X11, LXQt and the local noVNC server…", color = Muted, fontSize = 12.sp)
-                            Text(
-                                "The desktop will appear here after all three components are ready.",
-                                color = Muted,
-                                fontSize = 10.sp,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
-                        }
-                    }
-                }
-            }
-
             !state.desktopInstalled -> {
                 InfoCard(
                     "OPTIONAL LINUX DESKTOP",
-                    "Installs LXQt, a file manager, QTerminal, TigerVNC and noVNC into the existing Debian system. The desktop runs locally in BaseplateOS; it is not a separate Android app."
+                    "Installs LXQt, a file manager, QTerminal, TigerVNC and noVNC into the existing Debian system. The desktop runs locally in BaseplateOS."
                 )
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -1041,47 +890,30 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
                     enabled = !state.packageBusy && !state.terminalBusy && !state.isPreparing,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
                 ) { Text(if (state.desktopInstallOutput.isNotBlank()) "Retry Desktop Install" else "Install LXQt Desktop") }
-
                 if (state.desktopInstallOutput.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 250.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF090C12))
-                    ) {
-                        Text(
-                            state.desktopInstallOutput.takeLast(7_000),
-                            color = Muted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
-                            lineHeight = 12.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(10.dp)
-                        )
-                    }
+                    Text(
+                        state.desktopInstallOutput.takeLast(7_000),
+                        color = Muted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        lineHeight = 12.sp
+                    )
                 }
             }
-
             else -> {
-                InfoCard(
-                    "LXQT READY",
-                    "The graphical packages passed the installation check. Start Desktop to launch the X11 display and local noVNC bridge."
-                )
+                InfoCard("LXQT READY", "The graphical packages passed validation. Start the machine to open the full-screen Linux desktop.")
                 Button(
                     onClick = { model.startDesktop() },
                     enabled = !state.packageBusy && !state.terminalBusy && !state.isPreparing,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
-                ) { Text("Start Desktop") }
+                ) { Text("Start machine") }
             }
         }
 
         state.desktopError?.let {
             Spacer(Modifier.height(8.dp))
             Text(it, color = Color(0xFFFF9B9B), fontSize = 11.sp, lineHeight = 15.sp)
-        }
-        if (!state.notice.isNullOrBlank() && !state.desktopInstalling) {
-            Text(state.notice, color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 5.dp))
         }
     }
 
@@ -1090,9 +922,7 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
             onDismissRequest = { confirmInstall = false },
             title = { Text("Install LXQt Desktop?") },
             text = {
-                Text(
-                    "This adds LXQt, a Linux file manager and terminal, TigerVNC and noVNC to your existing Debian installation. It may download several hundred megabytes. A temporary password protects the local desktop session."
-                )
+                Text("This adds LXQt, a Linux file manager and terminal, TigerVNC and noVNC to Debian. It may download several hundred megabytes.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -1106,6 +936,151 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
         )
     }
 }
+
+@Composable
+private fun RunningDesktopScreen(
+    state: LauncherState,
+    model: BaseplateViewModel,
+    onPowerOff: () -> Unit
+) {
+    val context = LocalContext.current
+    var confirmPowerOff by remember { mutableStateOf(false) }
+    var bootTerminalView by remember { mutableStateOf<TerminalView?>(null) }
+    var desktopWebView by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            bootTerminalView?.let(model::detachDesktopTerminalView)
+            desktopWebView?.let { view ->
+                runCatching {
+                    view.stopLoading()
+                    view.loadUrl("about:blank")
+                    view.destroy()
+                }
+            }
+            bootTerminalView = null
+            desktopWebView = null
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color(0xFF05070B))) {
+        if (state.desktopReady) {
+            AndroidView(
+                factory = { viewContext ->
+                    WebView(viewContext).apply {
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.loadsImagesAutomatically = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView,
+                                request: WebResourceRequest
+                            ): Boolean {
+                                val uri = request.url
+                                return !(uri.scheme == "http" && uri.host == "localhost" && uri.port == 6080)
+                            }
+                        }
+                        loadUrl("http://localhost:6080/vnc.html?host=localhost&port=6080&autoconnect=true&resize=scale")
+                        desktopWebView = this
+                    }
+                },
+                update = { view -> if (desktopWebView !== view) desktopWebView = view },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            AndroidView(
+                factory = { viewContext ->
+                    TerminalView(viewContext).apply {
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        setTextSize(12)
+                        setTypeface(android.graphics.Typeface.MONOSPACE)
+                        bootTerminalView = this
+                        model.attachDesktopTerminalView(this)
+                    }
+                },
+                update = { view ->
+                    if (bootTerminalView !== view) {
+                        bootTerminalView?.let(model::detachDesktopTerminalView)
+                        bootTerminalView = view
+                        model.attachDesktopTerminalView(view)
+                    }
+                },
+                modifier = Modifier.fillMaxSize().padding(top = 4.dp)
+            )
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                color = Accent,
+                trackColor = Color(0xFF252B3A)
+            )
+        }
+
+        Row(
+            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                .background(Color(0xE6192030), RoundedCornerShape(18.dp))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (state.desktopReady) {
+                TextButton(
+                    onClick = {
+                        desktopWebView?.requestFocus()
+                        val input = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                        desktopWebView?.let { input?.showSoftInput(it, InputMethodManager.SHOW_IMPLICIT) }
+                    }
+                ) { Text("Keyboard", color = Color.White, fontSize = 11.sp) }
+                state.desktopPassword?.let { password ->
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("BaseplateOS desktop password", password))
+                    }) { Text("Copy password", color = Accent, fontSize = 11.sp) }
+                }
+            } else {
+                Text("Starting Linux…", color = Color.White, fontSize = 11.sp)
+            }
+            TextButton(onClick = { confirmPowerOff = true }) {
+                Text("Desligar Máquina", color = Color(0xFFFFB0B0), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        if (state.desktopReady) {
+            Text(
+                "LXQt desktop · swipe from screen edge to show Android system controls",
+                color = Color(0xCCFFFFFF),
+                fontSize = 9.sp,
+                modifier = Modifier.align(Alignment.BottomStart)
+                    .padding(start = 10.dp, bottom = 8.dp)
+                    .background(Color(0x99090C12), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            )
+        }
+    }
+
+    if (confirmPowerOff) {
+        AlertDialog(
+            onDismissRequest = { confirmPowerOff = false },
+            title = { Text("Desligar máquina?") },
+            text = { Text("A sessão Linux será encerrada e você voltará ao menu do BaseplateOS.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmPowerOff = false
+                    model.stopDesktop()
+                    onPowerOff()
+                }) { Text("Desligar Máquina", color = Color(0xFFFF9B9B)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmPowerOff = false }) { Text("Cancelar") }
+            }
+        )
+    }
+}
+
 @Composable
 private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
     var query by remember { mutableStateOf("") }
