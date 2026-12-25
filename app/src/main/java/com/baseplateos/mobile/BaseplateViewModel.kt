@@ -1109,4 +1109,3 @@ exit 1
         return info.totalMem to info.availMem
     }
 }
-}
