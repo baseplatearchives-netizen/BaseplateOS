@@ -40,7 +40,7 @@ class RuntimeManager(context: Context) {
     fun prepareWorkspace(): Status {
         listOf(runtimeDirectory, downloads, logs, config, tempDirectory).forEach { directory ->
             if (!directory.exists() && !directory.mkdirs()) {
-                throw IllegalStateException("Could not create BaseplateOS directory: \${directory.name}")
+                throw IllegalStateException("Could not create BaseplateOS directory: ${directory.name}")
             }
         }
         recoverInterruptedInstall()
