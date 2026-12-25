@@ -441,7 +441,17 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                         _state.update { it.copy(desktopInstallOutput = snapshot) }
                     }
                 }
-                val success = result.exitCode == 0 && !result.timedOut && !result.cancelled
+                val aptInstallSucceeded =
+                    result.exitCode == 0 && !result.timedOut && !result.cancelled
+                val validationResult = if (aptInstallSucceeded) {
+                    withContext(Dispatchers.IO) {
+                        commandRunner.execute(DESKTOP_CHECK_COMMAND, 30_000L)
+                    }
+                } else null
+                val success = aptInstallSucceeded &&
+                    validationResult?.exitCode == 0 &&
+                    validationResult.timedOut.not() &&
+                    validationResult.cancelled.not()
                 val aptOutput = synchronized(liveOutput) { liveOutput.toString() }
                 val expiredRepositoryMetadata =
                     aptOutput.contains("Release file", ignoreCase = true) &&
@@ -450,6 +460,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 val failureMessage = when {
                     result.cancelled -> "Desktop package installation was cancelled."
                     result.timedOut -> "Desktop package installation timed out. Check the output and retry."
+                    aptInstallSucceeded && !success ->
+                        "APT finished, but the desktop package validation check failed. Review the installed commands and retry."
                     success -> null
                     expiredRepositoryMetadata ->
                         "Debian's signed repository metadata is still expired. BaseplateOS refreshed the local APT cache and retried without disabling expiry or signature checks. Check Android Settings > Date & time > Set time automatically, then retry. If the clock is already correct, the Debian mirror may need to refresh."
@@ -467,6 +479,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                                 "\n\n" + when {
                                     result.cancelled -> "Installation cancelled."
                                     result.timedOut -> "Installation timed out."
+                                    aptInstallSucceeded && !success -> "Desktop package validation failed."
                                     else -> "APT exit code: " + result.exitCode
                                 }
                         }
@@ -576,7 +589,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 },
                 onTitleChanged = { changed ->
-                    if (changed.title == "BASEPLATE_DESKTOP_READY") {
+                    if (desktopSession === changed && changed.title == "BASEPLATE_DESKTOP_READY") {
                         _state.update { current ->
                             if (current.desktopRunning) {
                                 current.copy(
