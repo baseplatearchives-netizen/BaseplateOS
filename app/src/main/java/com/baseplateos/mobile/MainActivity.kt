@@ -833,7 +833,7 @@ private fun DesktopScreen(state: LauncherState, model: BaseplateViewModel) {
                     Text("1280 × 720 · 16-bit", color = Muted, fontSize = 10.sp)
                 }
                 Text(
-                    "When noVNC asks for authentication, use this session password: " + state.desktopPassword,
+                    "The graphical desktop is running locally inside BaseplateOS.",
                     color = Good,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
