@@ -1,6 +1,7 @@
 package com.baseplateos.mobile
 
 import android.os.Bundle
+import android.app.Activity
 import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -12,6 +13,9 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -76,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -143,120 +148,122 @@ private val desktopApps = listOf(
 @Composable
 private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
     var screen by rememberSaveable { mutableStateOf("Home") }
-    BackHandler(enabled = screen != "Home") {
+    val machineFullscreen = state.desktopRunning && screen == "Desktop"
+    val activity = LocalView.current.context as? Activity
+    BackHandler(enabled = screen != "Home" && !state.desktopRunning) {
         screen = "Home"
     }
-    Surface(modifier = Modifier.fillMaxSize().imePadding(), color = Ink) {
-        Column(modifier = Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 18.dp, vertical = 18.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text("BASEPLATE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Text("OS", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
-                    }
-                    Spacer(Modifier.size(12.dp))
-                    Text(
-                        "ANDROID EDITION",
-                        color = Muted,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.background(PanelRaised, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
-                }
-                val linuxOperationBusy = state.terminalBusy || state.packageBusy || state.desktopInstalling
-                TextButton(
-                    onClick = {
-                        if (linuxOperationBusy) model.cancelLinuxOperation() else model.refresh()
-                    },
-                    enabled = linuxOperationBusy || (!state.isPreparing && !state.isInstalling),
-                ) {
-                    Text(if (linuxOperationBusy) "Stop task" else "Refresh", color = Accent, fontSize = 12.sp)
-                }
+
+    DisposableEffect(activity?.window, machineFullscreen) {
+        val window = activity?.window
+        if (window != null) {
+            WindowCompat.setDecorFitsSystemWindows(window, !machineFullscreen)
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (machineFullscreen) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
             }
+        }
+        onDispose {
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, true)
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
 
-            Spacer(Modifier.height(14.dp))
-
-            if (screen != "Home") {
+    Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (machineFullscreen) Modifier
+                    else Modifier.systemBarsPadding().imePadding().padding(horizontal = 18.dp, vertical = 18.dp)
+                )
+        ) {
+            if (!machineFullscreen) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
-                        onClick = { screen = "Home" },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 14.dp,
-                            vertical = 8.dp
-                        )
-                    ) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Back to Home")
-                    }
-                    Text(
-                        screen.uppercase(),
-                        color = Muted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-            }
-
-            if (screen != "Home" && state.isInstalling) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Panel)
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                "Debian installation is running",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                if (state.installPhase == "Extracting") "Unpacking" else "${state.installProgress}%",
-                                color = Accent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text("BASEPLATE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text("OS", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
                         }
-                        Spacer(Modifier.height(7.dp))
-                        if (state.installPhase == "Extracting") {
-                            LinearProgressIndicator(
-                                modifier = Modifier.fillMaxWidth(),
-                                color = Accent,
-                                trackColor = PanelRaised
-                            )
-                        } else {
-                            LinearProgressIndicator(
-                                progress = { state.installProgress / 100f },
-                                modifier = Modifier.fillMaxWidth(),
-                                color = Accent,
-                                trackColor = PanelRaised
-                            )
-                        }
-                        Spacer(Modifier.height(5.dp))
+                        Spacer(Modifier.size(12.dp))
                         Text(
-                            state.installDetail,
+                            "ANDROID EDITION",
                             color = Muted,
-                            fontSize = 10.sp
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.background(PanelRaised, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp)
                         )
                     }
+                    val linuxOperationBusy = state.terminalBusy || state.packageBusy || state.desktopInstalling
+                    TextButton(
+                        onClick = {
+                            if (linuxOperationBusy) model.cancelLinuxOperation() else model.refresh()
+                        },
+                        enabled = linuxOperationBusy || (!state.isPreparing && !state.isInstalling)
+                    ) {
+                        Text(if (linuxOperationBusy) "Stop task" else "Refresh", color = Accent, fontSize = 12.sp)
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
+
+                Spacer(Modifier.height(14.dp))
+
+                if (screen != "Home") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { screen = "Home" },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Back to Home")
+                        }
+                        Text(screen.uppercase(), color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                if (screen != "Home" && state.isInstalling) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Panel)
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Debian installation is running", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(if (state.installPhase == "Extracting") "Unpacking" else "${state.installProgress}%", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.height(7.dp))
+                            if (state.installPhase == "Extracting") {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Accent, trackColor = PanelRaised)
+                            } else {
+                                LinearProgressIndicator(progress = { state.installProgress / 100f }, modifier = Modifier.fillMaxWidth(), color = Accent, trackColor = PanelRaised)
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            Text(state.installDetail, color = Muted, fontSize = 10.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -266,7 +273,7 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
                     "System" -> SystemScreen(state)
                     "Files" -> FilesScreen(state)
                     "Terminal" -> TerminalScreen(state, model)
-                    "Desktop" -> DesktopScreen(state, model)
+                    "Desktop" -> DesktopScreen(state, model) { screen = "Home" }
                     "App Center" -> AppCenterScreen(state, model)
                     "Game Center" -> StatusScreen(
                         title = "Game Center",
@@ -278,15 +285,17 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(20.dp)).padding(7.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                DockItem("Home", Icons.Rounded.Widgets, screen == "Home") { screen = "Home" }
-                DockItem("Apps", Icons.Rounded.Apps, screen == "Apps") { screen = "Apps" }
-                DockItem("System", Icons.Rounded.Memory, screen == "System") { screen = "System" }
+            if (!machineFullscreen) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(20.dp)).padding(7.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DockItem("Home", Icons.Rounded.Widgets, screen == "Home") { screen = "Home" }
+                    DockItem("Apps", Icons.Rounded.Apps, screen == "Apps") { screen = "Apps" }
+                    DockItem("System", Icons.Rounded.Memory, screen == "System") { screen = "System" }
+                }
             }
         }
     }
