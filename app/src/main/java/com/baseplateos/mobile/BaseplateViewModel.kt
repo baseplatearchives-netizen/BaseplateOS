@@ -384,9 +384,18 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
      * behind when BaseplateOS closes the terminal. Fall back to the library's
      * own PID cleanup if the group is already gone or cannot be signalled.
      */
-    private fun terminateInteractiveSession(session: TerminalSession) {
+    private fun terminateInteractiveSession(
+        session: TerminalSession,
+        graceful: Boolean = true
+    ) {
         val pid = session.pid
         if (pid <= 1) {
+            session.finishIfRunning()
+            return
+        }
+
+        if (!graceful) {
+            runCatching { Os.kill(-pid, OsConstants.SIGKILL) }
             session.finishIfRunning()
             return
         }
@@ -413,14 +422,13 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     fun restartInteractiveTerminal() {
         if (_state.value.desktopRunning || _state.value.desktopInstalling) return
         val session = interactiveSession
-        if (session?.isRunning == true) {
+        if (session != null) {
             restartAfterSessionExit = true
             terminateInteractiveSession(session)
             _state.update { it.copy(notice = "Stopping the previous shell before restart...") }
             return
         }
 
-        interactiveSession = null
         terminalClient = null
         restartAfterSessionExit = false
         _state.update {
@@ -677,25 +685,13 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             }
             return
         }
-        if (session.isRunning) {
-            terminateInteractiveSession(session)
-            _state.update {
-                it.copy(
-                    desktopReady = false,
-                    desktopPassword = null,
-                    notice = "Stopping LXQt and its display bridge..."
-                )
-            }
-        } else {
-            desktopSession = null
-            desktopClient = null
-            _state.update {
-                it.copy(
-                    desktopRunning = false,
-                    desktopReady = false,
-                    desktopPassword = null
-                )
-            }
+        terminateInteractiveSession(session)
+        _state.update {
+            it.copy(
+                desktopReady = false,
+                desktopPassword = null,
+                notice = "Stopping LXQt and its display bridge..."
+            )
         }
     }
 
@@ -867,13 +863,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         val session = interactiveSession
         val terminalWasActive = _state.value.terminalBusy && session != null
         if (terminalWasActive) {
-            if (session?.isRunning == true) {
-                terminateInteractiveSession(session)
-            } else {
-                interactiveSession = null
-                terminalClient = null
-                _state.update { it.copy(terminalBusy = false, terminalExitCode = null) }
-            }
+            session?.let(::terminateInteractiveSession)
         }
         val accepted = commandCancelled || terminalWasActive
         _state.update {
@@ -889,8 +879,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         commandRunner.cancelActive()
-        interactiveSession?.let(::terminateInteractiveSession)
-        desktopSession?.let(::terminateInteractiveSession)
+        interactiveSession?.let { terminateInteractiveSession(it, graceful = false) }
+        desktopSession?.let { terminateInteractiveSession(it, graceful = false) }
         interactiveSession = null
         terminalClient = null
         desktopSession = null
@@ -938,7 +928,113 @@ export DISPLAY=:1
 printf "\n[BaseplateOS] Starting Linux graphical machine...\n"
 printf "[1/4] Preparing X11 runtime...\n"
 export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
-mkdir -p "${'$'}XDG_RUNTIME_DIR" /tmp/.X11-unix
+rm -f /tmp/baseplate-vnc.passwd
+mkdir -p "${'
+chmod 700 "${'$'}XDG_RUNTIME_DIR"
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+
+PASSWORD_FILE=/tmp/baseplate-vnc.passwd
+XVNC_PID=
+LXQT_PID=
+WEBSOCKIFY_PID=
+cleanup() {
+    if [ -n "${'$'}WEBSOCKIFY_PID" ]; then kill -TERM "${'$'}WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}XVNC_PID" ]; then kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}WEBSOCKIFY_PID" ]; then wait "${'$'}WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}LXQT_PID" ]; then wait "${'$'}LXQT_PID" 2>/dev/null || true; fi
+    if [ -n "${'$'}XVNC_PID" ]; then wait "${'$'}XVNC_PID" 2>/dev/null || true; fi
+    rm -f "${'$'}PASSWORD_FILE"
+}
+trap cleanup EXIT INT TERM
+
+if [ -z "${'$'}BASEPLATE_VNC_PASSWORD" ]; then
+    echo "A temporary VNC password was not provided."
+    exit 2
+fi
+printf '%s\n' "${'$'}BASEPLATE_VNC_PASSWORD" | tigervncpasswd -f > "${'$'}PASSWORD_FILE"
+unset BASEPLATE_VNC_PASSWORD
+chmod 600 "${'$'}PASSWORD_FILE"
+
+if ! command -v Xtigervnc >/dev/null 2>&1; then
+    echo "TigerVNC server binary (Xtigervnc) is missing."
+    exit 127
+fi
+if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1; then
+    echo "LXQt or websockify is missing. Install the desktop packages first."
+    exit 127
+fi
+
+printf "[2/4] Starting virtual X11 display...\n"
+Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'$'}PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
+XVNC_PID=${'$'}!
+
+attempt=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
+        cat /tmp/baseplate-xvnc.log
+        exit 1
+    fi
+    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+    echo "TigerVNC did not create the X11 display socket."
+    cat /tmp/baseplate-xvnc.log
+    exit 1
+fi
+
+printf "[3/4] Starting LXQt desktop and panel...\n"
+dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
+LXQT_PID=${'$'}!
+sleep 2
+if ! kill -0 "${'$'}LXQT_PID" 2>/dev/null; then
+    echo "LXQt exited during startup."
+    cat /tmp/baseplate-lxqt.log
+    exit 1
+fi
+
+printf "[4/4] Starting local noVNC display bridge...\n"
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
+WEBSOCKIFY_PID=${'$'}!
+attempt=0
+WEB_READY=0
+while [ "${'$'}attempt" -lt 40 ]; do
+    if ! kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; then
+        echo "The noVNC web server failed to start."
+        cat /tmp/baseplate-websockify.log
+        exit 1
+    fi
+    if /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/5901" 2>/dev/null &&
+       /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/6080" 2>/dev/null; then
+        WEB_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'$'}WEB_READY" -ne 1 ]; then
+    echo "The VNC and noVNC ports did not become ready."
+    cat /tmp/baseplate-xvnc.log
+    cat /tmp/baseplate-websockify.log
+    exit 1
+fi
+
+printf '\033]0;BASEPLATE_DESKTOP_READY\007'
+wait "${'$'}WEBSOCKIFY_PID"
+        """.trimIndent()
+    }
+
+    private fun readMemory(): Pair<Long, Long> {
+        val activityManager = getApplication<Application>()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        return info.totalMem to info.availMem
+    }
+}
+}XDG_RUNTIME_DIR" /tmp/.X11-unix
 chmod 700 "${'$'}XDG_RUNTIME_DIR"
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 
