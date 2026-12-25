@@ -449,9 +449,10 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 } else null
                 val success = aptInstallSucceeded &&
-                    validationResult?.exitCode == 0 &&
-                    validationResult.timedOut.not() &&
-                    validationResult.cancelled.not()
+                    validationResult != null &&
+                    validationResult.exitCode == 0 &&
+                    !validationResult.timedOut &&
+                    !validationResult.cancelled
                 val aptOutput = synchronized(liveOutput) { liveOutput.toString() }
                 val expiredRepositoryMetadata =
                     aptOutput.contains("Release file", ignoreCase = true) &&
@@ -895,7 +896,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             "--no-install-recommends -o Dpkg::Use-Pty=0 " +
             "lxqt-core openbox pcmanfm-qt dbus-daemon dbus-x11 " +
             "tigervnc-standalone-server tigervnc-tools novnc websockify " +
-            "qterminal xterm fonts-dejavu-core"
+            "qterminal xterm fonts-dejavu-core && apt-get clean"
 
         val DESKTOP_SESSION_COMMAND = """
 set -eu
