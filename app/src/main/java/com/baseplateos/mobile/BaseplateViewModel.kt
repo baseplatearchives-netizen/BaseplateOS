@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.security.SecureRandom
 import kotlinx.coroutines.withContext
 
 data class PackageSearchItem(
@@ -52,6 +53,8 @@ data class LauncherState(
     val desktopInstalling: Boolean = false,
     val desktopInstallOutput: String = "",
     val desktopRunning: Boolean = false,
+    val desktopReady: Boolean = false,
+    val desktopPassword: String? = null,
     val desktopGeneration: Int = 0,
     val desktopError: String? = null
 )
@@ -439,15 +442,23 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
                 val success = result.exitCode == 0 && !result.timedOut && !result.cancelled
+                val aptOutput = synchronized(liveOutput) { liveOutput.toString() }
+                val expiredRepositoryMetadata =
+                    aptOutput.contains("Release file", ignoreCase = true) &&
+                        (aptOutput.contains("expired", ignoreCase = true) ||
+                            aptOutput.contains("invalid since", ignoreCase = true))
+                val failureMessage = when {
+                    result.cancelled -> "Desktop package installation was cancelled."
+                    result.timedOut -> "Desktop package installation timed out. Check the output and retry."
+                    success -> null
+                    expiredRepositoryMetadata ->
+                        "Debian's signed repository metadata is still expired. BaseplateOS refreshed the local APT cache and retried without disabling expiry or signature checks. Check Android Settings > Date & time > Set time automatically, then retry. If the clock is already correct, the Debian mirror may need to refresh."
+                    else -> "APT could not finish installing the desktop. Check the output below."
+                }
                 _state.update {
                     it.copy(
                         desktopInstalled = success,
-                        desktopError = when {
-                            result.cancelled -> "Desktop package installation was cancelled."
-                            result.timedOut -> "Desktop package installation timed out. Check the output and retry."
-                            success -> null
-                            else -> "APT could not finish installing the desktop. Check the output below."
-                        },
+                        desktopError = failureMessage,
                         notice = if (success) {
                             "LXQt desktop installed. You can now start Desktop."
                         } else null,
@@ -476,6 +487,14 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun generateDesktopVncPassword(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        val random = SecureRandom()
+        return buildString(8) {
+            repeat(8) { append(alphabet[random.nextInt(alphabet.length)]) }
+        }
+    }
+
     /** Start LXQt, TigerVNC and noVNC inside one stoppable PRoot PTY session. */
     fun startDesktop() {
         val current = _state.value
@@ -495,6 +514,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         try {
+            val vncPassword = generateDesktopVncPassword()
             val proot = runtimeManager.prootExecutable()
                 ?: throw IllegalStateException("The Android PRoot executable is missing.")
             val loader = runtimeManager.prootLoader()
@@ -522,6 +542,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 "TERM=xterm-256color",
                 "COLORTERM=truecolor",
                 "TMPDIR=/tmp",
+                "BASEPLATE_VNC_PASSWORD=$vncPassword",
                 "/bin/sh", "-lc", DESKTOP_SESSION_COMMAND
             )
             val hostEnvironment = arrayOf(
@@ -544,6 +565,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                         _state.update {
                             it.copy(
                                 desktopRunning = false,
+                                desktopReady = false,
+                                desktopPassword = null,
                                 desktopError = if (exitCode == 0) null else {
                                     "The Linux desktop session exited (code $exitCode). Check Debian packages and retry."
                                 },
@@ -552,7 +575,18 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
                 },
-                onTitleChanged = { }
+                onTitleChanged = { changed ->
+                    if (changed.title == "BASEPLATE_DESKTOP_READY") {
+                        _state.update { current ->
+                            if (current.desktopRunning) {
+                                current.copy(
+                                    desktopReady = true,
+                                    notice = "LXQt is running. Connect to the local desktop below."
+                                )
+                            } else current
+                        }
+                    }
+                }
             )
             val session = TerminalSession(
                 proot.absolutePath,
@@ -567,6 +601,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             _state.update {
                 it.copy(
                     desktopRunning = true,
+                    desktopReady = false,
+                    desktopPassword = vncPassword,
                     desktopGeneration = it.desktopGeneration + 1,
                     desktopError = null,
                     notice = "Starting LXQt desktop and local display bridge..."
@@ -585,16 +621,34 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     fun stopDesktop() {
         val session = desktopSession
         if (session == null) {
-            _state.update { it.copy(desktopRunning = false) }
+            _state.update {
+                it.copy(
+                    desktopRunning = false,
+                    desktopReady = false,
+                    desktopPassword = null
+                )
+            }
             return
         }
         if (session.isRunning) {
             terminateInteractiveSession(session)
-            _state.update { it.copy(notice = "Stopping LXQt and its display bridge...") }
+            _state.update {
+                it.copy(
+                    desktopReady = false,
+                    desktopPassword = null,
+                    notice = "Stopping LXQt and its display bridge..."
+                )
+            }
         } else {
             desktopSession = null
             desktopClient = null
-            _state.update { it.copy(desktopRunning = false) }
+            _state.update {
+                it.copy(
+                    desktopRunning = false,
+                    desktopReady = false,
+                    desktopPassword = null
+                )
+            }
         }
     }
 
@@ -812,24 +866,41 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         const val DESKTOP_INSTALL_TIMEOUT_MS = 1_200_000L
 
         const val DESKTOP_CHECK_COMMAND =
-            "command -v startlxqt >/dev/null 2>&1 && command -v Xtigervnc >/dev/null 2>&1 && " +
+            "command -v startlxqt >/dev/null 2>&1 && command -v pcmanfm-qt >/dev/null 2>&1 && " +
+            "command -v qterminal >/dev/null 2>&1 && command -v Xtigervnc >/dev/null 2>&1 && " +
             "command -v websockify >/dev/null 2>&1 && command -v dbus-run-session >/dev/null 2>&1 && " +
             "command -v tigervncpasswd >/dev/null 2>&1 && " +
             "test -f /usr/share/novnc/vnc.html"
 
         const val DESKTOP_INSTALL_COMMAND =
-            "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y " +
+            "set -eu; " +
+            "echo 'Android host UTC clock:'; date -u -R; " +
+            "rm -rf /var/lib/apt/lists/*; mkdir -p /var/lib/apt/lists/partial; " +
+            "apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true " +
+            "-o Acquire::https::No-Cache=true update; " +
+            "DEBIAN_FRONTEND=noninteractive apt-get install -y " +
             "--no-install-recommends -o Dpkg::Use-Pty=0 " +
-            "lxqt-core openbox dbus-daemon dbus-x11 tigervnc-standalone-server tigervnc-tools novnc websockify " +
-            "qterminal fonts-dejavu-core"
+            "lxqt-core openbox pcmanfm-qt dbus-daemon dbus-x11 " +
+            "tigervnc-standalone-server tigervnc-tools novnc websockify " +
+            "qterminal xterm fonts-dejavu-core"
 
         val DESKTOP_SESSION_COMMAND = """
 set -eu
+umask 077
 export DISPLAY=:1
 export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
-mkdir -p "${'$'}XDG_RUNTIME_DIR" /tmp/.X11-unix
-chmod 700 "${'$'}XDG_RUNTIME_DIR"
+mkdir -p "$XDG_RUNTIME_DIR" /tmp/.X11-unix
+chmod 700 "$XDG_RUNTIME_DIR"
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+
+PASSWORD_FILE=/tmp/baseplate-vnc.passwd
+if [ -z "$BASEPLATE_VNC_PASSWORD" ]; then
+    echo "A temporary VNC password was not provided."
+    exit 2
+fi
+printf '%s\n' "$BASEPLATE_VNC_PASSWORD" | tigervncpasswd -f > "$PASSWORD_FILE"
+unset BASEPLATE_VNC_PASSWORD
+chmod 600 "$PASSWORD_FILE"
 
 if ! command -v Xtigervnc >/dev/null 2>&1; then
     echo "TigerVNC server binary (Xtigervnc) is missing."
@@ -840,25 +911,29 @@ if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 
     exit 127
 fi
 
-Xtigervnc :1 -localhost yes -SecurityTypes None -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
-XVNC_PID=${'$'}!
+Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "$PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
+XVNC_PID=$!
 LXQT_PID=
+WEBSOCKIFY_PID=
 cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
+    if [ -n "$WEBSOCKIFY_PID" ]; then kill -TERM "$WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "$LXQT_PID" ]; then kill -TERM "$LXQT_PID" 2>/dev/null || true; fi
+    kill -TERM "$XVNC_PID" 2>/dev/null || true
+    if [ -n "$WEBSOCKIFY_PID" ]; then wait "$WEBSOCKIFY_PID" 2>/dev/null || true; fi
+    if [ -n "$LXQT_PID" ]; then wait "$LXQT_PID" 2>/dev/null || true; fi
+    wait "$XVNC_PID" 2>/dev/null || true
+    rm -f "$PASSWORD_FILE"
 }
 trap cleanup EXIT INT TERM
 
 attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
         cat /tmp/baseplate-xvnc.log
         exit 1
     fi
     if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
+    attempt=$((attempt + 1))
     sleep 0.25
 done
 if [ ! -S /tmp/.X11-unix/X1 ]; then
@@ -868,9 +943,29 @@ if [ ! -S /tmp/.X11-unix/X1 ]; then
 fi
 
 dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
+LXQT_PID=$!
+sleep 2
+if ! kill -0 "$LXQT_PID" 2>/dev/null; then
+    echo "LXQt exited during startup."
+    cat /tmp/baseplate-lxqt.log
+    exit 1
+fi
+
+websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
+WEBSOCKIFY_PID=$!
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$WEBSOCKIFY_PID" 2>/dev/null; then
+        echo "The noVNC web server failed to start."
+        cat /tmp/baseplate-websockify.log
+        exit 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+done
+
+printf '\033]0;BASEPLATE_DESKTOP_READY\007'
+wait "$WEBSOCKIFY_PID"
         """.trimIndent()
     }
 
