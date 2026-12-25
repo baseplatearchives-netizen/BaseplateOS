@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.security.SecureRandom
 import kotlinx.coroutines.withContext
 
@@ -121,7 +122,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     fun prepareWorkspace() {
         if (_state.value.isPreparing || _state.value.isInstalling ||
             _state.value.packageBusy || _state.value.terminalBusy ||
-            _state.value.desktopInstalling || commandRunner.hasActiveProcess()
+            _state.value.desktopInstalling || _state.value.desktopRunning ||
+            commandRunner.hasActiveProcess()
         ) return
         viewModelScope.launch {
             _state.update { it.copy(isPreparing = true, error = null, notice = null) }
@@ -162,7 +164,9 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun installDebian(installDesktopAfter: Boolean = false) {
         if (_state.value.isInstalling || _state.value.isPreparing ||
-            _state.value.packageBusy || _state.value.terminalBusy || commandRunner.hasActiveProcess()
+            _state.value.packageBusy || _state.value.terminalBusy ||
+            _state.value.desktopInstalling || _state.value.desktopRunning ||
+            commandRunner.hasActiveProcess()
         ) return
         viewModelScope.launch {
             var installedSuccessfully = false
@@ -236,6 +240,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             currentState.runtime.prootAvailable != true
         ) return null
         if (currentState.isPreparing || currentState.isInstalling || currentState.packageBusy ||
+            currentState.desktopInstalling || currentState.desktopRunning ||
             (currentState.terminalBusy && interactiveSession == null) || commandRunner.hasActiveProcess()
         ) return null
 
@@ -339,7 +344,6 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     fun attachDesktopTerminalView(view: TerminalView) {
         val session = desktopSession ?: return
         val client = desktopClient ?: return
-        if (!session.isRunning) return
         client.attachView(view)
         view.setTextSize(12)
         view.setTypeface(android.graphics.Typeface.MONOSPACE)
@@ -382,17 +386,32 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
      */
     private fun terminateInteractiveSession(session: TerminalSession) {
         val pid = session.pid
-        val groupStopped = if (pid > 1) {
-            runCatching {
-                Os.kill(-pid, OsConstants.SIGKILL)
-                true
-            }.getOrDefault(false)
-        } else false
+        if (pid <= 1) {
+            session.finishIfRunning()
+            return
+        }
 
-        if (!groupStopped) session.finishIfRunning()
+        val groupSignalled = runCatching {
+            Os.kill(-pid, OsConstants.SIGTERM)
+            true
+        }.getOrDefault(false)
+
+        if (!groupSignalled) {
+            session.finishIfRunning()
+            return
+        }
+
+        viewModelScope.launch {
+            delay(2_500L)
+            if (session.isRunning) {
+                runCatching { Os.kill(-pid, OsConstants.SIGKILL) }
+                session.finishIfRunning()
+            }
+        }
     }
 
     fun restartInteractiveTerminal() {
+        if (_state.value.desktopRunning || _state.value.desktopInstalling) return
         val session = interactiveSession
         if (session?.isRunning == true) {
             restartAfterSessionExit = true
