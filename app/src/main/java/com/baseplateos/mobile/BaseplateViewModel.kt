@@ -368,12 +368,12 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             _state.update {
                 it.copy(
                     packageBusy = true,
-                    packageOutput = label + "...\\n",
+                    packageOutput = label + "...\n",
                     error = null,
                     notice = null
                 )
             }
-            val liveOutput = StringBuilder(label + "...\\n")
+            val liveOutput = StringBuilder(label + "...\n")
             try {
                 val (result, installedResult) = withContext(Dispatchers.IO) {
                     val manager = DebianPackageManager(commandRunner)
@@ -414,9 +414,9 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                         result.timedOut -> "Operation timed out."
                         else -> "Exit code: " + result.exitCode
                     }
-                    liveOutput.append("\\n").append(status)
+                    liveOutput.append("\n").append(status)
                     if (installedResult != null && installedResult.exitCode != 0) {
-                        liveOutput.append("\\nInstalled package list could not be refreshed.")
+                        liveOutput.append("\nInstalled package list could not be refreshed.")
                     }
                     liveOutput.toString().takeLast(MAX_PACKAGE_OUTPUT_CHARS)
                 }
@@ -433,7 +433,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                                 result.exitCode == 0 &&
                                 !result.cancelled &&
                                 !result.timedOut -> parsedItems
-                            installedResult?.exitCode == 0 -> parsePackageLines(installedResult.output)
+                            installedResult != null && installedResult.exitCode == 0 ->
+                                parsePackageLines(installedResult.output)
                             else -> it.installedPackageItems
                         },
                         packageOutput = finalText
