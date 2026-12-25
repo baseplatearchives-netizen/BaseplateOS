@@ -118,6 +118,22 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun userFacingInstallError(error: Exception): String {
+        val message = error.message.orEmpty()
+        val runtimePath = runtimeManager.runtimeDirectory.absolutePath
+        return when {
+            message.contains(runtimePath) ||
+                message.contains("rootfs.installing") ||
+                message.contains(" -> ") -> {
+                "Android storage could not unpack one of Debian's files. The temporary install was cleaned up; try again. Your existing installation was preserved."
+            }
+            message.isBlank() -> {
+                "Debian installation failed. The temporary install was cleaned up; your existing installation was preserved."
+            }
+            else -> message.take(240)
+        }
+    }
+
     fun installDebian() {
         if (_state.value.isInstalling || _state.value.isPreparing ||
             _state.value.packageBusy || _state.value.terminalBusy || commandRunner.hasActiveProcess()
@@ -159,7 +175,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 throw cancelled
             } catch (error: Exception) {
                 _state.update {
-                    it.copy(error = error.message ?: "Debian installation failed. The previous installation was kept.")
+                    it.copy(error = userFacingInstallError(error))
                 }
             } finally {
                 val status = withContext(Dispatchers.IO) { runtimeManager.status() }
