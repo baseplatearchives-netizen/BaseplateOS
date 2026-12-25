@@ -366,6 +366,20 @@ class OciDebianInstaller(
         }
 
         tarInput.use { tar ->
+            val pendingHardLinks = ArrayList<Triple<File, File, Int>>()
+            var processedEntries = 0
+            var lastProgressAt = System.currentTimeMillis()
+
+            fun reportProgress(force: Boolean = false) {
+                val now = System.currentTimeMillis()
+                if (force || processedEntries == 1 || processedEntries % 24 == 0 ||
+                    now - lastProgressAt >= 750L
+                ) {
+                    onEntryProgress("Applying Debian files · ${processedEntries} entries")
+                    lastProgressAt = now
+                }
+            }
+
             while (true) {
                 coroutineContext.ensureActive()
                 val entry = tar.nextTarEntry ?: break
@@ -382,6 +396,9 @@ class OciDebianInstaller(
                 val parent = safePath(destination, parentPath.toString())
                 val output = safePath(destination, relative.toString())
 
+                processedEntries++
+                reportProgress()
+
                 if (baseName == ".wh..wh..opq") {
                     clearDirectory(parent)
                     continue
@@ -394,7 +411,6 @@ class OciDebianInstaller(
                     continue
                 }
 
-                onEntryProgress("Applying /$name")
                 when {
                     entry.isDirectory -> {
                         if (output.exists() && !output.isDirectory) deleteTree(output)
@@ -416,8 +432,19 @@ class OciDebianInstaller(
                             "Rejected unsafe hard link in Debian archive"
                         }
                         val source = safePath(destination, linkPath.toString())
-                        require(source.exists()) { "Debian archive contains a missing hard link target" }
-                        Files.createLink(output.toPath(), source.toPath())
+                        val mode = entry.mode and 0x1FF
+                        if (source.isFile) {
+                            // Android app filesystems do not consistently permit hard-link
+                            // creation. Materializing the target bytes preserves the guest
+                            // filesystem contents without requiring a host hard-link syscall.
+                            copyHardLink(source, output, mode)
+                        } else if (!source.exists() && !Files.isSymbolicLink(source.toPath())) {
+                            // Some TAR writers place a hard-link entry before its target.
+                            // Resolve those links after all regular entries have been unpacked.
+                            pendingHardLinks += Triple(output, source, mode)
+                        } else {
+                            throw IllegalStateException("Debian archive contains an invalid hard-link target")
+                        }
                     }
                     entry.isFile -> {
                         ensureParent(output)
@@ -433,12 +460,13 @@ class OciDebianInstaller(
                                 out.write(buffer, 0, count)
                                 copiedForEntry += count
                                 if (copiedForEntry - lastReportedBytes >= 4L * MIB) {
-                                    onEntryProgress("Applying /$name · ${formatBytes(copiedForEntry)}")
+                                    onEntryProgress(
+                                        "Applying Debian files · ${formatBytes(copiedForEntry)} in current file"
+                                    )
                                     lastReportedBytes = copiedForEntry
                                 }
                             }
                         }
-                        onEntryProgress("Applied /$name")
                         applyMode(output, entry.mode and 0x1FF)
                     }
                     else -> {
@@ -448,8 +476,46 @@ class OciDebianInstaller(
                     }
                 }
             }
-        }
 
+            while (pendingHardLinks.isNotEmpty()) {
+                coroutineContext.ensureActive()
+                var resolvedThisPass = 0
+                val iterator = pendingHardLinks.iterator()
+                while (iterator.hasNext()) {
+                    val (output, source, mode) = iterator.next()
+                    if (source.isFile) {
+                        copyHardLink(source, output, mode)
+                        iterator.remove()
+                        resolvedThisPass++
+                    }
+                }
+                if (resolvedThisPass == 0) {
+                    throw IllegalStateException(
+                        "Debian archive contains an unresolved hard-link target"
+                    )
+                }
+            }
+
+            onEntryProgress("Applied ${processedEntries} Debian archive entries")
+        }
+    }
+
+    private suspend fun copyHardLink(source: File, output: File, mode: Int) {
+        require(source.isFile) { "Debian hard-link target is not a regular file" }
+        ensureParent(output)
+        deleteTree(output)
+        FileInputStream(source).use { input ->
+            FileOutputStream(output).use { destination ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    destination.write(buffer, 0, count)
+                }
+            }
+        }
+        applyMode(output, mode)
     }
 
     private fun safePath(root: File, relative: String): File {
