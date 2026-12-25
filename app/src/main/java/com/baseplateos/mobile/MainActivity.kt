@@ -245,20 +245,22 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
                 Spacer(Modifier.height(10.dp))
             }
 
-            when (screen) {
-                "Home" -> HomeScreen(state, model) { screen = it }
-                "Apps" -> AppsScreen { screen = it }
-                "System" -> SystemScreen(state)
-                "Files" -> FilesScreen(state)
-                "Terminal" -> TerminalScreen(state, model)
-                "App Center" -> AppCenterScreen(state, model)
-                "Game Center" -> StatusScreen(
-                    title = "Game Center",
-                    subtitle = "BaseplateOS will report real device and graphics capabilities before showing game compatibility.",
-                    status = "Linux userspace support does not automatically mean PC games, Roblox, x86 apps or GPU acceleration will work. Graphics bridge testing is still required.",
-                    icon = Icons.Rounded.Gamepad
-                )
-                else -> HomeScreen(state, model) { screen = it }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (screen) {
+                    "Home" -> HomeScreen(state, model) { screen = it }
+                    "Apps" -> AppsScreen { screen = it }
+                    "System" -> SystemScreen(state)
+                    "Files" -> FilesScreen(state)
+                    "Terminal" -> TerminalScreen(state, model)
+                    "App Center" -> AppCenterScreen(state, model)
+                    "Game Center" -> StatusScreen(
+                        title = "Game Center",
+                        subtitle = "BaseplateOS will report real device and graphics capabilities before showing game compatibility.",
+                        status = "Linux userspace support does not automatically mean PC games, Roblox, x86 apps or GPU acceleration will work. Graphics bridge testing is still required.",
+                        icon = Icons.Rounded.Gamepad
+                    )
+                    else -> HomeScreen(state, model) { screen = it }
+                }
             }
 
             Spacer(Modifier.height(12.dp))
