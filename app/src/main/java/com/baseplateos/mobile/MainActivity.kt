@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,11 +65,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.baseplateos.mobile.runtime.RootfsEntry
 import com.baseplateos.mobile.runtime.RootfsFileRepository
 import com.baseplateos.mobile.runtime.RuntimeManager
+import com.termux.terminal.TerminalSession
+import com.termux.view.TerminalView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -421,87 +427,152 @@ private fun FilesScreen(state: LauncherState) {
 
 @Composable
 private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
-    var command by remember { mutableStateOf("") }
+    val runtimeReady = state.runtime?.debianInstalled == true &&
+        state.runtime?.prootAvailable == true
+    val session = remember(runtimeReady, state.terminalGeneration) {
+        if (runtimeReady) {
+            runCatching { model.getOrCreateInteractiveTerminal() }.getOrNull()
+        } else null
+    }
+    var controlDown by remember { mutableStateOf(false) }
+    var altDown by remember { mutableStateOf(false) }
+    var terminalView by remember(session) { mutableStateOf<TerminalView?>(null) }
+
+    DisposableEffect(session) {
+        onDispose {
+            terminalView?.let(model::detachTerminalView)
+            terminalView = null
+            model.setTerminalModifiers(false, false)
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text("Terminal", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                Text("Debian command console", color = Muted, fontSize = 11.sp)
+                Text(
+                    state.terminalTitle + if (state.terminalBusy) " · running" else " · stopped",
+                    color = if (state.terminalBusy) Good else Muted,
+                    fontSize = 11.sp
+                )
             }
-            TextButton(onClick = { model.clearTerminal() }) { Text("Clear", color = Accent) }
-        }
-        Spacer(Modifier.height(10.dp))
-        if (state.runtime?.debianInstalled != true || state.runtime?.prootAvailable != true) {
-            val missing = state.runtime?.missingNativeFiles.orEmpty()
-            InfoCard(
-                "RUNTIME NOT READY",
-                when {
-                    state.runtime?.debianInstalled != true ->
-                        "Install the Debian ARM64 filesystem before opening the Linux terminal."
-                    missing.isNotEmpty() ->
-                        "Missing Android native runtime files: " + missing.joinToString() +
-                            ". The runtime bundle is prepared by CI and must be included in an ARM64 Android build."
-                    else ->
-                        "The native runtime is present, but command execution still needs physical-device validation."
-                }
-            )
-        }
-        Card(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF090C12))
-        ) {
-            Text(
-                state.terminalOutput,
-                color = Color(0xFFD6E2F2),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = command,
-                onValueChange = { command = it.take(4096) },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                label = { Text("Linux command") },
-                enabled = !state.terminalBusy
-            )
-            Spacer(Modifier.size(8.dp))
             if (state.terminalBusy) {
                 OutlinedButton(onClick = { model.cancelLinuxOperation() }) {
                     Text("Stop")
                 }
             } else {
-                Button(
-                    onClick = {
-                        model.executeTerminalCommand(command)
-                        command = ""
-                    },
-                    enabled = command.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink)
+                OutlinedButton(
+                    onClick = { model.restartInteractiveTerminal() },
+                    enabled = runtimeReady && !state.packageBusy && !state.isInstalling
                 ) {
-                    Text("Run")
+                    Text("Restart")
                 }
             }
         }
-        Text(
-            "Commands run only inside the Debian userspace through PRoot. This console is not a full PTY yet.",
-            color = Muted,
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
-            modifier = Modifier.padding(top = 6.dp)
-        )
+
+        Spacer(Modifier.height(8.dp))
+
+        if (!runtimeReady) {
+            val missing = state.runtime?.missingNativeFiles.orEmpty()
+            InfoCard(
+                "LINUX RUNTIME NOT READY",
+                when {
+                    state.runtime?.debianInstalled != true ->
+                        "Install the Debian ARM64 filesystem before opening the interactive terminal."
+                    missing.isNotEmpty() ->
+                        "Missing Android native runtime files: " + missing.joinToString() +
+                            ". Build BaseplateOS for ARM64 so the native runtime is included."
+                    else ->
+                        "The native runtime is present, but interactive shell startup still requires testing on this Android device."
+                }
+            )
+        } else if (session == null) {
+            InfoCard(
+                "TERMINAL UNAVAILABLE",
+                state.error ?: state.notice ?: "The Debian shell could not be created. Refresh the system status and retry."
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        controlDown = !controlDown
+                        model.setTerminalModifiers(controlDown, altDown)
+                    }
+                ) { Text(if (controlDown) "CTRL ✓" else "CTRL") }
+                OutlinedButton(
+                    onClick = {
+                        altDown = !altDown
+                        model.setTerminalModifiers(controlDown, altDown)
+                    }
+                ) { Text(if (altDown) "ALT ✓" else "ALT") }
+                OutlinedButton(onClick = { model.sendTerminalInput("\u001b") }) { Text("ESC") }
+                OutlinedButton(onClick = { model.sendTerminalInput("\t") }) { Text("TAB") }
+                OutlinedButton(onClick = { model.sendTerminalInput("\u0003") }) { Text("CTRL+C") }
+                OutlinedButton(onClick = { model.sendTerminalInput("\u0004") }) { Text("CTRL+D") }
+                OutlinedButton(onClick = { model.sendTerminalInput("\u000c") }) { Text("CLEAR") }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            AndroidView(
+                factory = { context ->
+                    TerminalView(context, null).also { view ->
+                        terminalView = view
+                        model.attachTerminalView(view, session)
+                    }
+                },
+                update = { view ->
+                    if (terminalView !== view) terminalView = view
+                    model.attachTerminalView(view, session)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF090C12))
+            )
+            Text(
+                "Tap inside the terminal to open the Android keyboard. Sessions use a real PTY and retain shell state while you switch BaseplateOS sections.",
+                color = Muted,
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+                modifier = Modifier.padding(top = 7.dp)
+            )
+        }
+
+        if (!state.notice.isNullOrBlank()) {
+            Text(
+                state.notice,
+                color = Muted,
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+                modifier = Modifier.padding(top = 5.dp)
+            )
+        }
+        if (!state.error.isNullOrBlank() && runtimeReady) {
+            Text(
+                state.error,
+                color = Color(0xFFFF9B9B),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 5.dp)
+            )
+        }
+        if (state.terminalExitCode != null) {
+            Text(
+                "Shell exited with code " + state.terminalExitCode + ". Press Restart to open a new session.",
+                color = Warning,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(top = 5.dp)
+            )
+        }
     }
 }
 
