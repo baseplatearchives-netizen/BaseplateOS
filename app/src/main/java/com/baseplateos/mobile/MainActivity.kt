@@ -1123,7 +1123,7 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
                 ) { Text("Installed") }
                 OutlinedButton(
                     onClick = { model.updatePackageIndex() },
-                    enabled = runtimeReady && !state.packageBusy
+                    enabled = runtimeReady && !state.packageBusy && !state.isPreparing && !state.isInstalling
                 ) { Text("Update APT") }
             }
         }
@@ -1136,7 +1136,7 @@ private fun AppCenterScreen(state: LauncherState, model: BaseplateViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("Search Debian packages") },
-                enabled = runtimeReady && !state.packageBusy
+                enabled = runtimeReady && !state.packageBusy && !state.isPreparing && !state.isInstalling
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
