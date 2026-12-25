@@ -2,6 +2,7 @@ package com.baseplateos.mobile
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -127,6 +128,9 @@ private val desktopApps = listOf(
 @Composable
 private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
     var screen by remember { mutableStateOf("Home") }
+    BackHandler(enabled = screen != "Home") {
+        screen = "Home"
+    }
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 18.dp)) {
             Row(
@@ -160,6 +164,34 @@ private fun BaseplateApp(state: LauncherState, model: BaseplateViewModel) {
             }
 
             Spacer(Modifier.height(14.dp))
+
+            if (screen != "Home") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { screen = "Home" },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 14.dp,
+                            vertical = 8.dp
+                        )
+                    ) {
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Back to Home")
+                    }
+                    Text(
+                        screen.uppercase(),
+                        color = Muted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
 
             when (screen) {
                 "Home" -> HomeScreen(state, model) { screen = it }
@@ -222,12 +254,20 @@ private fun HomeScreen(state: LauncherState, model: BaseplateViewModel, open: (S
 
                 when {
                     state.isInstalling -> {
-                        LinearProgressIndicator(
-                            progress = { state.installProgress / 100f },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = Accent,
-                            trackColor = PanelRaised
-                        )
+                        if (state.installPhase == "Extracting") {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Accent,
+                                trackColor = PanelRaised
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { state.installProgress / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Accent,
+                                trackColor = PanelRaised
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
                         Text(
                             state.installPhase + " · " + state.installProgress + "%",
