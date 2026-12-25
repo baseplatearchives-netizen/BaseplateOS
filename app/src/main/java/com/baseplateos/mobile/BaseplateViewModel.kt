@@ -513,7 +513,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         val terminalWasActive = _state.value.terminalBusy && session != null
         if (terminalWasActive) {
             if (session?.isRunning == true) {
-                session.finishIfRunning()
+                terminateInteractiveSession(session)
             } else {
                 interactiveSession = null
                 terminalClient = null
