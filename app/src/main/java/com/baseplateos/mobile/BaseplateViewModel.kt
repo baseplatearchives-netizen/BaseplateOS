@@ -177,7 +177,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             currentState.runtime.prootAvailable != true
         ) return null
         if (currentState.isPreparing || currentState.isInstalling || currentState.packageBusy ||
-            commandRunner.hasActiveProcess()
+            (currentState.terminalBusy && interactiveSession == null) || commandRunner.hasActiveProcess()
         ) return null
 
         interactiveSession?.let { existing ->
@@ -282,7 +282,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         if (interactiveSession !== session) return
         client.attachView(view)
         view.setTextSize(12)
-        view.typeface = android.graphics.Typeface.MONOSPACE
+        view.setTypeface(android.graphics.Typeface.MONOSPACE)
         view.attachSession(session)
     }
 
