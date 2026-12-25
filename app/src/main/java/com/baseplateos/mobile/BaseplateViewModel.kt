@@ -1034,7 +1034,30 @@ fi
 
 printf "[3/4] Starting LXQt desktop, window manager and panel...\n"
 dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'
+LXQT_PID=${'$'}!
+attempt=0
+LXQT_READY=0
+while [ "${'$'}attempt" -lt 80 ]; do
+    if ! kill -0 "${'$'}LXQT_PID" 2>/dev/null; then
+        echo "LXQt session exited during startup."
+        cat /tmp/baseplate-lxqt.log
+        exit 1
+    fi
+    if pgrep -x lxqt-panel >/dev/null 2>&1 && pgrep -x openbox >/dev/null 2>&1; then
+        LXQT_READY=1
+        break
+    fi
+    attempt=${'$'}((attempt + 1))
+    sleep 0.25
+done
+if [ "${'$'}LXQT_READY" -ne 1 ]; then
+    echo "LXQt did not start its panel and Openbox window manager."
+    echo "Processes currently running:"
+    ps -ef | grep -E 'lxqt|openbox|Xvnc' | grep -v grep || true
+    cat /tmp/baseplate-lxqt.log
+    exit 1
+fi
+xsetroot -cursor_name left_ptr
 printf "[4/4] Starting local noVNC display bridge...\n"
 websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >/tmp/baseplate-websockify.log 2>&1 &
 WEBSOCKIFY_PID=${'$'}!
