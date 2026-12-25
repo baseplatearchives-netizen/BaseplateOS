@@ -44,6 +44,7 @@ data class LauncherState(
     val terminalTitle: String = "Debian shell",
     val packageBusy: Boolean = false,
     val packageItems: List<PackageSearchItem> = emptyList(),
+    val installedPackageItems: List<PackageSearchItem> = emptyList(),
     val packageOutput: String = ""
 )
 
@@ -325,49 +326,117 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun searchPackages(query: String) {
-        runPackageOperation("Searching Debian packages") { it.search(query) }
+        runPackageOperation("Searching Debian packages") { manager, onOutput ->
+            manager.search(query, onOutput)
+        }
     }
 
     fun updatePackageIndex() {
-        runPackageOperation("Updating APT package index") { it.updateIndex() }
+        runPackageOperation("Updating APT package index") { manager, onOutput ->
+            manager.updateIndex(onOutput)
+        }
+    }
+
+    fun loadInstalledPackages() {
+        runPackageOperation("Loading installed packages") { manager, onOutput ->
+            manager.listInstalledPackages(onOutput)
+        }
     }
 
     fun installPackage(packageName: String) {
-        runPackageOperation("Installing " + packageName) { it.install(packageName) }
+        runPackageOperation("Installing " + packageName, reloadInstalledPackages = true) { manager, onOutput ->
+            manager.install(packageName, onOutput)
+        }
     }
 
     fun removePackage(packageName: String) {
-        runPackageOperation("Removing " + packageName) { it.remove(packageName) }
+        runPackageOperation("Removing " + packageName, reloadInstalledPackages = true) { manager, onOutput ->
+            manager.remove(packageName, onOutput)
+        }
     }
 
     private fun runPackageOperation(
         label: String,
-        operation: (DebianPackageManager) -> ProotCommandRunner.Result
+        reloadInstalledPackages: Boolean = false,
+        operation: (DebianPackageManager, (String) -> Unit) -> ProotCommandRunner.Result
     ) {
         if (_state.value.packageBusy || _state.value.terminalBusy ||
             _state.value.isInstalling || _state.value.isPreparing || commandRunner.hasActiveProcess()
         ) return
+
         viewModelScope.launch {
-            _state.update { it.copy(packageBusy = true, packageOutput = label + "...", error = null) }
+            _state.update {
+                it.copy(
+                    packageBusy = true,
+                    packageOutput = label + "...\\n",
+                    error = null,
+                    notice = null
+                )
+            }
+            val liveOutput = StringBuilder(label + "...\\n")
             try {
-                val result = withContext(Dispatchers.IO) {
-                    operation(DebianPackageManager(commandRunner))
+                val (result, installedResult) = withContext(Dispatchers.IO) {
+                    val manager = DebianPackageManager(commandRunner)
+                    val commandResult = operation(manager) { chunk ->
+                        val snapshot = synchronized(liveOutput) {
+                            liveOutput.append(chunk)
+                            if (liveOutput.length > MAX_PACKAGE_OUTPUT_CHARS) {
+                                liveOutput.delete(0, liveOutput.length - MAX_PACKAGE_OUTPUT_CHARS)
+                            }
+                            liveOutput.toString()
+                        }
+                        _state.update { it.copy(packageOutput = snapshot) }
+                    }
+                    val refreshedInstalled = if (
+                        reloadInstalledPackages &&
+                        commandResult.exitCode == 0 &&
+                        !commandResult.timedOut &&
+                        !commandResult.cancelled
+                    ) {
+                        manager.listInstalledPackages()
+                    } else null
+                    commandResult to refreshedInstalled
                 }
-                val parsed = result.output.lineSequence().mapNotNull { line ->
-                    val separator = line.indexOf(" - ")
-                    if (separator <= 0) return@mapNotNull null
-                    val name = line.substring(0, separator).trim()
-                    if (!name.matches(Regex("[a-z0-9][a-z0-9+.-]*"))) return@mapNotNull null
-                    PackageSearchItem(name, line.substring(separator + 3).trim())
-                }.distinctBy { it.name }.take(80).toList()
+
+                fun parsePackageLines(output: String): List<PackageSearchItem> =
+                    output.lineSequence().mapNotNull { line ->
+                        val separator = line.indexOf(" - ")
+                        if (separator <= 0) return@mapNotNull null
+                        val name = line.substring(0, separator).trim()
+                        if (!name.matches(Regex("[a-z0-9][a-z0-9+.-]*"))) return@mapNotNull null
+                        PackageSearchItem(name, line.substring(separator + 3).trim())
+                    }.distinctBy { it.name }.take(200).toList()
+
+                val parsedItems = parsePackageLines(result.output)
+                val finalText = synchronized(liveOutput) {
+                    val status = when {
+                        result.cancelled -> "Operation cancelled by user."
+                        result.timedOut -> "Operation timed out."
+                        else -> "Exit code: " + result.exitCode
+                    }
+                    liveOutput.append("\\n").append(status)
+                    if (installedResult != null && installedResult.exitCode != 0) {
+                        liveOutput.append("\\nInstalled package list could not be refreshed.")
+                    }
+                    liveOutput.toString().takeLast(MAX_PACKAGE_OUTPUT_CHARS)
+                }
                 _state.update {
                     it.copy(
-                        packageItems = if (label.startsWith("Searching") && !result.cancelled) parsed else it.packageItems,
-                        packageOutput = when {
-                            result.cancelled -> label + "\nOperation cancelled by user."
-                            result.timedOut -> result.output + "\nOperation timed out."
-                            else -> result.output + "\nExit code: " + result.exitCode
-                        }
+                        packageItems = if (
+                            label.startsWith("Searching") &&
+                            result.exitCode == 0 &&
+                            !result.cancelled &&
+                            !result.timedOut
+                        ) parsedItems else it.packageItems,
+                        installedPackageItems = when {
+                            label.startsWith("Loading installed") &&
+                                result.exitCode == 0 &&
+                                !result.cancelled &&
+                                !result.timedOut -> parsedItems
+                            installedResult?.exitCode == 0 -> parsePackageLines(installedResult.output)
+                            else -> it.installedPackageItems
+                        },
+                        packageOutput = finalText
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -457,6 +526,10 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 terminalExitCode = null
             )
         }
+    }
+
+    private companion object {
+        const val MAX_PACKAGE_OUTPUT_CHARS = 12 * 1024
     }
 
     private fun readMemory(): Pair<Long, Long> {
