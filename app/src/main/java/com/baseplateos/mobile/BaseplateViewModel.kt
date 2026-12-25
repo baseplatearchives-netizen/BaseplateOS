@@ -9,6 +9,8 @@ import com.baseplateos.mobile.runtime.DebianPackageManager
 import com.baseplateos.mobile.runtime.OciDebianInstaller
 import com.baseplateos.mobile.runtime.ProotCommandRunner
 import com.baseplateos.mobile.runtime.RuntimeManager
+import com.termux.terminal.TerminalSession
+import com.termux.view.TerminalView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +40,8 @@ data class LauncherState(
     val terminalOutput: String = "BaseplateOS console\nLinux command execution requires the native PRoot runtime.",
     val terminalBusy: Boolean = false,
     val terminalExitCode: Int? = null,
+    val terminalGeneration: Int = 0,
+    val terminalTitle: String = "Debian shell",
     val packageBusy: Boolean = false,
     val packageItems: List<PackageSearchItem> = emptyList(),
     val packageOutput: String = ""
@@ -46,6 +50,9 @@ data class LauncherState(
 class BaseplateViewModel(application: Application) : AndroidViewModel(application) {
     private val runtimeManager = RuntimeManager(application)
     private val commandRunner = ProotCommandRunner(runtimeManager)
+    private var interactiveSession: TerminalSession? = null
+    private var terminalClient: BaseplateTerminalClient? = null
+    private var restartAfterSessionExit = false
     private val _state = MutableStateFlow(LauncherState())
     val state: StateFlow<LauncherState> = _state.asStateFlow()
 
@@ -164,6 +171,160 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun getOrCreateInteractiveTerminal(): TerminalSession? {
+        val currentState = _state.value
+        if (currentState.runtime?.debianInstalled != true ||
+            currentState.runtime.prootAvailable != true
+        ) return null
+        if (currentState.isPreparing || currentState.isInstalling || currentState.packageBusy ||
+            commandRunner.hasActiveProcess()
+        ) return null
+
+        interactiveSession?.let { existing ->
+            if (existing.isRunning || currentState.terminalBusy) return existing
+        }
+
+        val proot = runtimeManager.prootExecutable()
+            ?: throw IllegalStateException("The Android PRoot executable is missing.")
+        val loader = runtimeManager.prootLoader()
+            ?: throw IllegalStateException("The PRoot loader is missing.")
+        require(runtimeManager.tempDirectory.isDirectory || runtimeManager.tempDirectory.mkdirs()) {
+            "Could not prepare the Linux temporary directory."
+        }
+
+        val guestArguments = arrayOf(
+            proot.absolutePath,
+            "--link2symlink",
+            "-0",
+            "-r", runtimeManager.rootfsDirectory.absolutePath,
+            "-b", "/dev",
+            "-b", "/proc",
+            "-b", "/sys",
+            "-w", "/root",
+            "/usr/bin/env", "-i",
+            "HOME=/root",
+            "USER=root",
+            "LOGNAME=root",
+            "SHELL=/bin/sh",
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "LANG=C.UTF-8",
+            "TERM=xterm-256color",
+            "COLORTERM=truecolor",
+            "TMPDIR=/tmp",
+            "/bin/sh", "-i"
+        )
+        val hostEnvironment = arrayOf(
+            "ANDROID_ROOT=/system",
+            "ANDROID_DATA=/data",
+            "HOME=" + runtimeManager.runtimeDirectory.absolutePath,
+            "TMPDIR=" + runtimeManager.tempDirectory.absolutePath,
+            "PATH=/system/bin:/system/xbin",
+            "LANG=C",
+            "TERM=xterm-256color",
+            "LD_LIBRARY_PATH=" + runtimeManager.nativeLibraryDirectory.absolutePath,
+            "PROOT_LOADER=" + loader.absolutePath,
+            "PROOT_TMP_DIR=" + runtimeManager.tempDirectory.absolutePath
+        )
+
+        val client = BaseplateTerminalClient(
+            onSessionFinished = { finished, exitCode ->
+                if (interactiveSession === finished) {
+                    if (restartAfterSessionExit) {
+                        restartAfterSessionExit = false
+                        interactiveSession = null
+                        terminalClient = null
+                    }
+                    _state.update {
+                        it.copy(
+                            terminalBusy = false,
+                            terminalExitCode = exitCode,
+                            notice = if (restartAfterSessionExit) {
+                                "Restarting the Debian shell..."
+                            } else {
+                                "Debian shell closed (exit $exitCode)."
+                            }
+                        )
+                    }
+                    if (_state.value.terminalGeneration > 0 && restartAfterSessionExit) {
+                        _state.update { it.copy(terminalGeneration = it.terminalGeneration + 1) }
+                    }
+                }
+            },
+            onTitleChanged = { changed ->
+                if (interactiveSession === changed) {
+                    _state.update { it.copy(terminalTitle = changed.title ?: "Debian shell") }
+                }
+            }
+        )
+        val session = TerminalSession(
+            proot.absolutePath,
+            runtimeManager.runtimeDirectory.absolutePath,
+            guestArguments,
+            hostEnvironment,
+            1_500,
+            client
+        )
+        interactiveClient = client
+        interactiveSession = session
+        _state.update {
+            it.copy(
+                terminalBusy = true,
+                terminalExitCode = null,
+                terminalTitle = "Debian shell",
+                notice = "Interactive Debian PTY session created.",
+                error = null
+            )
+        }
+        return session
+    }
+
+    fun attachTerminalView(view: TerminalView, session: TerminalSession) {
+        val client = terminalClient ?: return
+        if (interactiveSession !== session) return
+        client.attachView(view)
+        view.setTextSize(12)
+        view.typeface = android.graphics.Typeface.MONOSPACE
+        view.attachSession(session)
+    }
+
+    fun detachTerminalView(view: TerminalView) {
+        terminalClient?.detachView(view)
+    }
+
+    fun setTerminalModifiers(control: Boolean, alt: Boolean) {
+        terminalClient?.controlKeyDown = control
+        terminalClient?.altKeyDown = alt
+    }
+
+    fun sendTerminalInput(text: String) {
+        val session = interactiveSession?.takeIf { it.isRunning } ?: return
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        session.write(bytes, 0, bytes.size)
+    }
+
+    fun restartInteractiveTerminal() {
+        val session = interactiveSession
+        if (session?.isRunning == true) {
+            restartAfterSessionExit = true
+            session.finishIfRunning()
+            _state.update { it.copy(notice = "Stopping the previous shell before restart...") }
+            return
+        }
+
+        interactiveSession = null
+        terminalClient = null
+        restartAfterSessionExit = false
+        _state.update {
+            it.copy(
+                terminalBusy = false,
+                terminalExitCode = null,
+                terminalGeneration = it.terminalGeneration + 1,
+                terminalTitle = "Debian shell",
+                notice = null
+            )
+        }
+    }
+
     fun searchPackages(query: String) {
         runPackageOperation("Searching Debian packages") { it.search(query) }
     }
@@ -258,13 +419,25 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun cancelLinuxOperation() {
-        val accepted = commandRunner.cancelActive()
+        val commandCancelled = commandRunner.cancelActive()
+        val session = interactiveSession
+        val terminalWasActive = _state.value.terminalBusy && session != null
+        if (terminalWasActive) {
+            if (session?.isRunning == true) {
+                session.finishIfRunning()
+            } else {
+                interactiveSession = null
+                terminalClient = null
+                _state.update { it.copy(terminalBusy = false, terminalExitCode = null) }
+            }
+        }
+        val accepted = commandCancelled || terminalWasActive
         _state.update {
             it.copy(
                 notice = if (accepted) {
-                    "Cancellation requested for the active Linux process."
+                    "Stop requested for the active Linux operation."
                 } else {
-                    "There is no active Linux process to stop."
+                    "There is no active Linux operation to stop."
                 }
             )
         }
@@ -272,6 +445,9 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         commandRunner.cancelActive()
+        interactiveSession?.finishIfRunning()
+        interactiveSession = null
+        terminalClient = null
         super.onCleared()
     }
 
