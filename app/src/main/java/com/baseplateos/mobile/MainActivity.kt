@@ -815,7 +815,6 @@ private fun TerminalScreen(state: LauncherState, model: BaseplateViewModel) {
 }
 
 @Composable
-@Composable
 private fun DesktopScreen(
     state: LauncherState,
     model: BaseplateViewModel,
@@ -995,7 +994,7 @@ private fun RunningDesktopScreen(
         } else {
             AndroidView(
                 factory = { viewContext ->
-                    TerminalView(viewContext).apply {
+                    TerminalView(viewContext, null).apply {
                         isFocusable = true
                         isFocusableInTouchMode = true
                         setTextSize(12)
