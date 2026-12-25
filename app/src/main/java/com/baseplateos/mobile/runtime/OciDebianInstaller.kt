@@ -315,6 +315,7 @@ class OciDebianInstaller(
             require(code in 200..299) { "Debian layer download failed (HTTP $code)" }
             val digest = MessageDigest.getInstance("SHA-256")
             var received = 0L
+            var lastProgressReport = 0L
             connection.inputStream.use { input ->
                 FileOutputStream(target).use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -326,7 +327,12 @@ class OciDebianInstaller(
                         require(received <= descriptor.size) { "Layer exceeded its declared size" }
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
-                        onBytesReceived(received)
+                        if (received - lastProgressReport >= PROGRESS_UPDATE_BYTES ||
+                            received == descriptor.size
+                        ) {
+                            onBytesReceived(received)
+                            lastProgressReport = received
+                        }
                     }
                 }
             }
@@ -568,6 +574,7 @@ class OciDebianInstaller(
 
     private companion object {
         const val MIB = 1024L * 1024L
+        const val PROGRESS_UPDATE_BYTES = 512L * 1024L
         const val MAX_LAYER_BYTES = 2L * 1024L * 1024L * 1024L
         const val MAX_JSON_BYTES = 8 * 1024 * 1024
         const val MAX_AUTH_BYTES = 128 * 1024
