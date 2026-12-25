@@ -582,8 +582,14 @@ class OciDebianInstaller(
         require(File(directory, "etc/debian_version").isFile) {
             "Downloaded image is not a valid Debian root filesystem"
         }
-        require(File(directory, "bin").exists() || File(directory, "usr/bin").isDirectory) {
-            "Debian root filesystem is missing its executable directories"
+        require(File(directory, "bin/sh").isFile) {
+            "Debian root filesystem is missing /bin/sh"
+        }
+        require(File(directory, "usr/bin/env").isFile) {
+            "Debian root filesystem is missing /usr/bin/env"
+        }
+        require(File(directory, "usr/bin/apt-get").isFile) {
+            "Debian root filesystem is missing APT"
         }
     }
 
