@@ -944,7 +944,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
 
         const val DESKTOP_CHECK_COMMAND =
             "set -eu; " +
-            "for command_name in startlxqt lxqt-panel openbox xsetroot pcmanfm-qt qterminal Xtigervnc websockify dbus-run-session tigervncpasswd; do " +
+            "for command_name in startlxqt lxqt-panel openbox xsetroot pcmanfm-qt qterminal Xtigervnc websockify dbus-run-session tigervncpasswd pgrep ps; do " +
             "if ! command -v \"\$command_name\" >/dev/null 2>&1; then " +
             "echo \"Missing required desktop command: \$command_name\"; exit 1; fi; done; " +
             "test -f /usr/share/novnc/vnc.html || { echo \"Missing noVNC client: /usr/share/novnc/vnc.html\"; exit 1; }; " +
@@ -958,7 +958,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             "-o Acquire::https::No-Cache=true update; " +
             "DEBIAN_FRONTEND=noninteractive apt-get install -y " +
             "--no-install-recommends -o Dpkg::Use-Pty=0 " +
-            "lxqt-core openbox pcmanfm-qt dbus-daemon dbus-x11 " +
+            "lxqt-core openbox pcmanfm-qt procps dbus-daemon dbus-x11 " +
             "tigervnc-standalone-server tigervnc-tools novnc websockify " +
             "qterminal xterm x11-xserver-utils fonts-dejavu-core && apt-get clean"
 
