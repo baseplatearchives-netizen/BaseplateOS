@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.security.SecureRandom
 
 data class PackageSearchItem(
     val name: String,
@@ -54,8 +53,7 @@ data class LauncherState(
     val desktopInstallOutput: String = "",
     val desktopRunning: Boolean = false,
     val desktopGeneration: Int = 0,
-    val desktopError: String? = null,
-    val desktopPassword: String = ""
+    val desktopError: String? = null
 )
 
 class BaseplateViewModel(application: Application) : AndroidViewModel(application) {
@@ -66,7 +64,6 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     private var restartAfterSessionExit = false
     private var desktopSession: TerminalSession? = null
     private var desktopClient: BaseplateTerminalClient? = null
-    private var desktopStopRequested = false
     private val _state = MutableStateFlow(LauncherState())
     val state: StateFlow<LauncherState> = _state.asStateFlow()
 
@@ -484,8 +481,6 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         try {
-            val password = createDesktopPassword()
-            val launchCommand = DESKTOP_SESSION_COMMAND.replace("__BASEPLATE_VNC_PASSWORD__", password)
             val proot = runtimeManager.prootExecutable()
                 ?: throw IllegalStateException("The Android PRoot executable is missing.")
             val loader = runtimeManager.prootLoader()
@@ -513,7 +508,7 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                 "TERM=xterm-256color",
                 "COLORTERM=truecolor",
                 "TMPDIR=/tmp",
-                "/bin/sh", "-lc", launchCommand
+                "/bin/sh", "-lc", DESKTOP_SESSION_COMMAND
             )
             val hostEnvironment = arrayOf(
                 "ANDROID_ROOT=/system",
@@ -532,15 +527,12 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
                     if (desktopSession === finished) {
                         desktopSession = null
                         desktopClient = null
-                        val wasRequestedStop = desktopStopRequested
-                        desktopStopRequested = false
                         _state.update {
                             it.copy(
                                 desktopRunning = false,
-                                desktopError = if (wasRequestedStop || exitCode == 0) null else {
+                                desktopError = if (exitCode == 0) null else {
                                     "The Linux desktop session exited (code $exitCode). Check Debian packages and retry."
                                 },
-                                desktopPassword = "",
                                 notice = "Linux desktop session stopped."
                             )
                         }
@@ -558,12 +550,10 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             )
             desktopClient = client
             desktopSession = session
-            desktopStopRequested = false
             _state.update {
                 it.copy(
                     desktopRunning = true,
                     desktopGeneration = it.desktopGeneration + 1,
-                    desktopPassword = password,
                     desktopError = null,
                     notice = "Starting LXQt desktop and local display bridge..."
                 )
@@ -581,17 +571,16 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
     fun stopDesktop() {
         val session = desktopSession
         if (session == null) {
-            _state.update { it.copy(desktopRunning = false, desktopPassword = "") }
+            _state.update { it.copy(desktopRunning = false) }
             return
         }
         if (session.isRunning) {
-            desktopStopRequested = true
             terminateInteractiveSession(session)
             _state.update { it.copy(notice = "Stopping LXQt and its display bridge...") }
         } else {
             desktopSession = null
             desktopClient = null
-            _state.update { it.copy(desktopRunning = false, desktopPassword = "") }
+            _state.update { it.copy(desktopRunning = false) }
         }
     }
 
@@ -803,14 +792,6 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun createDesktopPassword(): String {
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
-        val random = SecureRandom()
-        return buildString(8) {
-            repeat(8) { append(alphabet[random.nextInt(alphabet.length)]) }
-        }
-    }
-
     private companion object {
         const val MAX_PACKAGE_OUTPUT_CHARS = 12 * 1024
         const val MAX_DESKTOP_OUTPUT_CHARS = 8 * 1024
@@ -819,7 +800,8 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
         const val DESKTOP_CHECK_COMMAND =
             "command -v startlxqt >/dev/null 2>&1 && command -v Xtigervnc >/dev/null 2>&1 && " +
             "command -v websockify >/dev/null 2>&1 && command -v dbus-run-session >/dev/null 2>&1 && " +
-            "command -v tigervncpasswd >/dev/null 2>&1 && test -f /usr/share/novnc/vnc.html"
+            "command -v tigervncpasswd >/dev/null 2>&1 && " +
+            "test -f /usr/share/novnc/vnc.html"
 
         const val DESKTOP_INSTALL_COMMAND =
             "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y " +
@@ -827,206 +809,13 @@ class BaseplateViewModel(application: Application) : AndroidViewModel(applicatio
             "lxqt-core openbox dbus-daemon dbus-x11 tigervnc-standalone-server tigervnc-tools novnc websockify " +
             "qterminal fonts-dejavu-core"
 
-        val DESKTOP_SESSION_COMMAND = """
+        const val DESKTOP_SESSION_COMMAND = """
 set -eu
 export DISPLAY=:1
 export XDG_RUNTIME_DIR=/tmp/baseplate-xdg-runtime
-mkdir -p "${'
-
-if ! command -v Xtigervnc >/dev/null 2>&1; then
-    echo "TigerVNC server binary (Xtigervnc) is missing."
-    exit 127
-fi
-if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1 ||
-   ! command -v tigervncpasswd >/dev/null 2>&1 || ! command -v dbus-run-session >/dev/null 2>&1; then
-    echo "LXQt, TigerVNC authentication tools, or D-Bus are missing. Install the desktop packages first."
-    exit 127
-fi
-
-Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'
-XVNC_PID=${'$'}!
-LXQT_PID=
-cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
-        cat /tmp/baseplate-xvnc.log
-        exit 1
-    fi
-    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
-    sleep 0.25
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-    echo "TigerVNC did not create the X11 display socket."
-    cat /tmp/baseplate-xvnc.log
-    exit 1
-fi
-
-dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}VNC_PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
-XVNC_PID=${'$'}!
-LXQT_PID=
-cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
-        cat /tmp/baseplate-xvnc.log
-        exit 1
-    fi
-    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
-    sleep 0.25
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-    echo "TigerVNC did not create the X11 display socket."
-    cat /tmp/baseplate-xvnc.log
-    exit 1
-fi
-
-dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}XDG_RUNTIME_DIR" /tmp/.X11-unix
-chmod 700 "${'
-
-if ! command -v Xtigervnc >/dev/null 2>&1; then
-    echo "TigerVNC server binary (Xtigervnc) is missing."
-    exit 127
-fi
-if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1; then
-    echo "LXQt or websockify is missing. Install the desktop packages first."
-    exit 127
-fi
-
-Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'
-XVNC_PID=${'$'}!
-LXQT_PID=
-cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
-        cat /tmp/baseplate-xvnc.log
-        exit 1
-    fi
-    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
-    sleep 0.25
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-    echo "TigerVNC did not create the X11 display socket."
-    cat /tmp/baseplate-xvnc.log
-    exit 1
-fi
-
-dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}VNC_PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
-XVNC_PID=${'$'}!
-LXQT_PID=
-cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
-        cat /tmp/baseplate-xvnc.log
-        exit 1
-    fi
-    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
-    sleep 0.25
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-    echo "TigerVNC did not create the X11 display socket."
-    cat /tmp/baseplate-xvnc.log
-    exit 1
-fi
-
-dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}XDG_RUNTIME_DIR"
+mkdir -p "$XDG_RUNTIME_DIR" /tmp/.X11-unix
+chmod 700 "$XDG_RUNTIME_DIR"
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
-VNC_PASSWORD_FILE=/tmp/baseplate-vnc.pass
-printf '%s\n' '__BASEPLATE_VNC_PASSWORD__' | tigervncpasswd -f > "${'
 
 if ! command -v Xtigervnc >/dev/null 2>&1; then
     echo "TigerVNC server binary (Xtigervnc) is missing."
@@ -1037,25 +826,25 @@ if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 
     exit 127
 fi
 
-Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'
-XVNC_PID=${'$'}!
+Xtigervnc :1 -localhost yes -SecurityTypes None -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
+XVNC_PID=$!
 LXQT_PID=
 cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
+    if [ -n "$LXQT_PID" ]; then kill -TERM "$LXQT_PID" 2>/dev/null || true; fi
+    kill -TERM "$XVNC_PID" 2>/dev/null || true
+    wait "$LXQT_PID" 2>/dev/null || true
+    wait "$XVNC_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
 attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
+while [ "$attempt" -lt 40 ]; do
+    if ! kill -0 "$XVNC_PID" 2>/dev/null; then
         cat /tmp/baseplate-xvnc.log
         exit 1
     fi
     if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
+    attempt=$((attempt + 1))
     sleep 0.25
 done
 if [ ! -S /tmp/.X11-unix/X1 ]; then
@@ -1065,243 +854,10 @@ if [ ! -S /tmp/.X11-unix/X1 ]; then
 fi
 
 dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
+LXQT_PID=$!
 sleep 1
 websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}VNC_PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
-XVNC_PID=${'$'}!
-LXQT_PID=
-cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
-        cat /tmp/baseplate-xvnc.log
-        exit 1
-    fi
-    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
-    sleep 0.25
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-    echo "TigerVNC did not create the X11 display socket."
-    cat /tmp/baseplate-xvnc.log
-    exit 1
-fi
-
-dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}VNC_PASSWORD_FILE"
-chmod 600 "${'
-
-if ! command -v Xtigervnc >/dev/null 2>&1; then
-    echo "TigerVNC server binary (Xtigervnc) is missing."
-    exit 127
-fi
-if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1; then
-    echo "LXQt or websockify is missing. Install the desktop packages first."
-    exit 127
-fi
-
-Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'
-XVNC_PID=${'$'}!
-LXQT_PID=
-cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
-        cat /tmp/baseplate-xvnc.log
-        exit 1
-    fi
-    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
-    sleep 0.25
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-    echo "TigerVNC did not create the X11 display socket."
-    cat /tmp/baseplate-xvnc.log
-    exit 1
-fi
-
-dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}VNC_PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
-XVNC_PID=${'$'}!
-LXQT_PID=
-cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
-        cat /tmp/baseplate-xvnc.log
-        exit 1
-    fi
-    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
-    sleep 0.25
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-    echo "TigerVNC did not create the X11 display socket."
-    cat /tmp/baseplate-xvnc.log
-    exit 1
-fi
-
-dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}VNC_PASSWORD_FILE"
-
-if ! command -v Xtigervnc >/dev/null 2>&1; then
-    echo "TigerVNC server binary (Xtigervnc) is missing."
-    exit 127
-fi
-if ! command -v startlxqt >/dev/null 2>&1 || ! command -v websockify >/dev/null 2>&1; then
-    echo "LXQt or websockify is missing. Install the desktop packages first."
-    exit 127
-fi
-
-Xtigervnc :1 -localhost yes -SecurityTypes VncAuth -rfbauth "${'
-XVNC_PID=${'$'}!
-LXQT_PID=
-cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
-        cat /tmp/baseplate-xvnc.log
-        exit 1
-    fi
-    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
-    sleep 0.25
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-    echo "TigerVNC did not create the X11 display socket."
-    cat /tmp/baseplate-xvnc.log
-    exit 1
-fi
-
-dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}VNC_PASSWORD_FILE" -geometry 1280x720 -depth 16 -rfbport 5901 -dpi 96 -AlwaysShared >/tmp/baseplate-xvnc.log 2>&1 &
-XVNC_PID=${'$'}!
-LXQT_PID=
-cleanup() {
-    if [ -n "${'$'}LXQT_PID" ]; then kill -TERM "${'$'}LXQT_PID" 2>/dev/null || true; fi
-    kill -TERM "${'$'}XVNC_PID" 2>/dev/null || true
-    wait "${'$'}LXQT_PID" 2>/dev/null || true
-    wait "${'$'}XVNC_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-attempt=0
-while [ "${'$'}attempt" -lt 40 ]; do
-    if ! kill -0 "${'$'}XVNC_PID" 2>/dev/null; then
-        cat /tmp/baseplate-xvnc.log
-        exit 1
-    fi
-    if [ -S /tmp/.X11-unix/X1 ]; then break; fi
-    attempt=${'$'}((attempt + 1))
-    sleep 0.25
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-    echo "TigerVNC did not create the X11 display socket."
-    cat /tmp/baseplate-xvnc.log
-    exit 1
-fi
-
-dbus-run-session -- startlxqt >/tmp/baseplate-lxqt.log 2>&1 &
-LXQT_PID=${'$'}!
-sleep 1
-websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-""".trimIndent()
+"""
     }
 
     private fun readMemory(): Pair<Long, Long> {
