@@ -1066,45 +1066,9 @@ printf '\033]0;BASEPLATE_DESKTOP_READY\007'
 # Keep the session alive only while every core desktop process is alive.
 # If LXQt, VNC, or websockify exits, terminate the session instead of
 # leaving the Android UI connected to a blank or frozen display.
-while kill -0 "${'
-        """.trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}XVNC_PID" 2>/dev/null &&
-      kill -0 "${'
-        """.trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}LXQT_PID" 2>/dev/null &&
-      kill -0 "${'
-        """.trimIndent()
-    }
-
-    private fun readMemory(): Pair<Long, Long> {
-        val activityManager = getApplication<Application>()
-            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(info)
-        return info.totalMem to info.availMem
-    }
-}
-}WEBSOCKIFY_PID" 2>/dev/null; do
+while kill -0 "${'$'}XVNC_PID" 2>/dev/null &&
+      kill -0 "${'$'}LXQT_PID" 2>/dev/null &&
+      kill -0 "${'$'}WEBSOCKIFY_PID" 2>/dev/null; do
     sleep 1
 done
 echo "A required graphical desktop process exited. Recent service logs:"
